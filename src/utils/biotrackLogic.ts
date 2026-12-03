@@ -2434,3 +2434,53 @@ export function filterUsers(
     );
   });
 }
+
+export type SoftwareInstallMode =
+  | 'installed'
+  | 'native-prompt'
+  | 'embedded-preview'
+  | 'ios-safari'
+  | 'browser-manual';
+
+export interface SoftwareDownloadPlan {
+  mode: SoftwareInstallMode;
+  platformLabel: string;
+  canOneClickInstall: boolean;
+}
+
+export function resolveSoftwareDownloadPlan(params: {
+  userAgent: string;
+  hasNativePrompt: boolean;
+  isStandalone: boolean;
+  isEmbedded: boolean;
+}): SoftwareDownloadPlan {
+  const ua = params.userAgent.toLowerCase();
+  const isIOS = /iphone|ipad|ipod/.test(ua);
+  const isAndroid = /android/.test(ua);
+  const isMac = /macintosh|mac os x/.test(ua) && !isIOS;
+  const isWindows = /windows/.test(ua);
+  const platformLabel = isIOS
+    ? 'iPhone / iPad (iOS)'
+    : isAndroid
+      ? 'Android Tablet / Mobile'
+      : isMac
+        ? 'macOS Desktop'
+        : isWindows
+          ? 'Windows Desktop'
+          : 'Linux / Desktop';
+
+  if (params.isStandalone) {
+    return { mode: 'installed', platformLabel, canOneClickInstall: false };
+  }
+  if (params.hasNativePrompt) {
+    return { mode: 'native-prompt', platformLabel, canOneClickInstall: true };
+  }
+  if (params.isEmbedded) {
+    return { mode: 'embedded-preview', platformLabel, canOneClickInstall: false };
+  }
+  if (isIOS) {
+    return { mode: 'ios-safari', platformLabel, canOneClickInstall: false };
+  }
+  return { mode: 'browser-manual', platformLabel, canOneClickInstall: false };
+}
+

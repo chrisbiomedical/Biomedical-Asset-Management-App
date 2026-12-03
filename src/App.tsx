@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Cloud, LogIn, LogOut, Menu, QrCode, Search, X } from 'lucide-react';
+import { Cloud, Download, LogIn, LogOut, Menu, QrCode, Search, X } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { AssetDetailModal, type AssetDetailTab } from './components/AssetDetailModal';
 import { AssetsView } from './components/AssetsView';
@@ -10,7 +10,9 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContractsView } from './components/ContractsView';
 import { DashboardView } from './components/DashboardView';
 import { DepartmentFloorMapView } from './components/DepartmentFloorMapView';
+import { DownloadSoftwareModal } from './components/DownloadSoftwareModal';
 import { MaintenanceCalendarView } from './components/MaintenanceCalendarView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PartsOrdersView } from './components/PartsOrdersView';
 import { PMView } from './components/PMView';
 import { QRCodeModal } from './components/QRCodeModal';
@@ -19,6 +21,7 @@ import { ReportsView } from './components/ReportsView';
 import { Sidebar } from './components/Sidebar';
 import { ToastStack } from './components/ToastStack';
 import { UsersView } from './components/UsersView';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   INITIAL_ACTIVITY_LOGS,
   INITIAL_ASSETS,
@@ -92,12 +95,14 @@ import type {
 } from './types/biotrack';
 import {
   buildAssetUpdateAuditEntries,
+  buildDatabaseBackupPayload,
   completePMTransition,
   computeDashboardMetrics,
   createActivityLogEntry,
   hasPermission,
   resolveBreakdownTransition,
 } from './utils/biotrackLogic';
+import { exportDatabaseBackupJson } from './utils/exporters';
 
 const STORAGE_KEY = 'biotrack_cmms_state_v2';
 
@@ -199,8 +204,10 @@ export default function App() {
   const [selectedAssetTab, setSelectedAssetTab] = useState<AssetDetailTab>('overview');
   const [quickQrAsset, setQuickQrAsset] = useState<Asset | null>(null);
   const [quickFindOpen, setQuickFindOpen] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [toasts, setToasts] = useState<AppToast[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogConfig | null>(null);
+  const pwa = usePWAInstall();
 
   // Firebase Auth + Firestore real-time synchronization state
   const [cloudSession, setCloudSession] = useState<CloudUserSession | null>(null);
@@ -1322,6 +1329,8 @@ export default function App() {
         authBusy={authBusy}
         onSignInGoogle={handleSignInGoogle}
         onSignOutGoogle={handleSignOutGoogle}
+        showDownloadSoftware={!pwa.isInstalled}
+        onOpenDownloadSoftware={() => setDownloadModalOpen(true)}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -1348,6 +1357,19 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {!pwa.isInstalled && (
+              <button
+                type="button"
+                onClick={() => setDownloadModalOpen(true)}
+                aria-label="Download BioTrack Software"
+                title="Download or install BioTrack software"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                <span className="hidden md:inline">Download App</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setQuickFindOpen(true)}
@@ -1657,11 +1679,50 @@ export default function App() {
         onOpenQR={setQuickQrAsset}
       />
 
+      {/* Download / Install BioTrack Software Modal */}
+      <DownloadSoftwareModal
+        open={downloadModalOpen}
+        plan={pwa.plan}
+        isInstallable={pwa.isInstallable}
+        isInstalled={pwa.isInstalled}
+        assetsCount={state.assets.length}
+        onClose={() => setDownloadModalOpen(false)}
+        onInstallApp={async () => {
+          const accepted = await pwa.install();
+          if (accepted) {
+            notify('success', 'BioTrack Software Installed', 'Launch anytime from your desktop or home screen.');
+          }
+          return accepted;
+        }}
+        onDownloadOfflineBackup={() => {
+          const payload = buildDatabaseBackupPayload({
+            collections: {
+              assets: state.assets,
+              pms: state.pms,
+              breakdowns: state.breakdowns,
+              calibrations: state.calibrations,
+              contracts: state.contracts,
+              partOrders: state.partOrders,
+              manufacturerCalls: state.manufacturerCalls,
+              activityLogs: state.activityLogs,
+              users: state.users,
+            },
+            storageMode: cloudSession ? 'Cloud Firestore' : 'Local Browser Storage',
+            exportedBy: currentUser.name,
+          });
+          const fileName = exportDatabaseBackupJson(payload);
+          notify('success', 'Offline Backup Downloaded', fileName);
+        }}
+      />
+
       {/* In-App Confirmation Dialog */}
       <ConfirmDialog
         config={confirmDialog}
         onCancel={() => setConfirmDialog(null)}
       />
+
+      {/* Offline Connectivity Indicator */}
+      <OfflineIndicator />
 
       {/* Non-blocking Toast Notifications */}
       <ToastStack

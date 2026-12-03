@@ -43,6 +43,7 @@ import {
   resolveAssetLifecycleYears,
   resolveBreakdownTransition,
   resolveComprehensiveReportSections,
+  resolveSoftwareDownloadPlan,
   searchGlobalEntities,
   shiftYearMonth,
   sortAssets,
@@ -1827,3 +1828,43 @@ test('searchGlobalEntities finds contracts and spare part orders, and filterPart
   assert.equal(filterUsers(staff, 'ventilators', 'Biomedical Engineer').length, 1);
   assert.equal(filterUsers(staff, 'ventilators', 'Administrator').length, 0);
 });
+
+test('resolveSoftwareDownloadPlan selects native prompt, embedded preview, iOS, or installed mode cleanly', () => {
+  const nativeWin = resolveSoftwareDownloadPlan({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+    hasNativePrompt: true,
+    isStandalone: false,
+    isEmbedded: true,
+  });
+  assert.equal(nativeWin.mode, 'native-prompt');
+  assert.equal(nativeWin.platformLabel, 'Windows Desktop');
+  assert.equal(nativeWin.canOneClickInstall, true);
+
+  const iframePreview = resolveSoftwareDownloadPlan({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Chrome/130.0.0.0',
+    hasNativePrompt: false,
+    isStandalone: false,
+    isEmbedded: true,
+  });
+  assert.equal(iframePreview.mode, 'embedded-preview');
+  assert.equal(iframePreview.platformLabel, 'macOS Desktop');
+  assert.equal(iframePreview.canOneClickInstall, false);
+
+  const iosSafari = resolveSoftwareDownloadPlan({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+    hasNativePrompt: false,
+    isStandalone: false,
+    isEmbedded: false,
+  });
+  assert.equal(iosSafari.mode, 'ios-safari');
+  assert.equal(iosSafari.platformLabel, 'iPhone / iPad (iOS)');
+
+  const alreadyInstalled = resolveSoftwareDownloadPlan({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    hasNativePrompt: true,
+    isStandalone: true,
+    isEmbedded: false,
+  });
+  assert.equal(alreadyInstalled.mode, 'installed');
+});
+
