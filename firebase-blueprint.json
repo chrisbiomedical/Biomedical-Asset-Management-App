@@ -1,0 +1,519 @@
+{
+  "entities": {
+    "Asset": {
+      "title": "Asset",
+      "description": "Biomedical equipment asset registered in the hospital CMMS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "manufacturer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serialNumber": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "assignedEngineer": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "purchaseDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "purchaseCost": { "type": "number" },
+        "expectedLifecycleYears": { "type": "number" },
+        "warrantyEnd": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "status": {
+          "type": "string",
+          "enum": ["Operational", "Under Repair", "Under Maintenance", "Calibration Due", "Out of Service"]
+        },
+        "riskClass": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "lastPmDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "nextPmDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "nextCalibrationDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "safetyCertificationName": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "safetyCertificationExpiry": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetCode",
+        "name",
+        "category",
+        "manufacturer",
+        "model",
+        "serialNumber",
+        "department",
+        "location",
+        "assignedEngineer",
+        "purchaseDate",
+        "purchaseCost",
+        "expectedLifecycleYears",
+        "warrantyEnd",
+        "status",
+        "riskClass",
+        "lastPmDate",
+        "nextPmDate",
+        "nextCalibrationDate",
+        "safetyCertificationName",
+        "safetyCertificationExpiry",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PreventiveMaintenance": {
+      "title": "PreventiveMaintenance",
+      "description": "Scheduled or completed preventive maintenance task and checklist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "frequency": { "type": "string", "enum": ["Quarterly", "Semi-Annual", "Annual"] },
+        "scheduledDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "completedDate": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "assignedEngineer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Scheduled", "In Progress", "Completed", "Overdue"] },
+        "checklist": { "type": "array", "description": "Bounded checklist items (max 30)." },
+        "remarks": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "partsReplaced": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "department",
+        "frequency",
+        "scheduledDate",
+        "completedDate",
+        "assignedEngineer",
+        "status",
+        "checklist",
+        "remarks",
+        "partsReplaced",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BreakdownTicket": {
+      "title": "BreakdownTicket",
+      "description": "Equipment fault report, diagnosis, and repair resolution record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "ticketNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "reportedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reportedDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+        "faultDescription": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "assignedEngineer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "diagnosis": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "correctiveAction": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Awaiting Parts", "Resolved"] },
+        "resolvedDate": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "downtimeHours": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "ticketNumber",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "department",
+        "location",
+        "reportedBy",
+        "reportedDate",
+        "priority",
+        "faultDescription",
+        "assignedEngineer",
+        "diagnosis",
+        "correctiveAction",
+        "status",
+        "resolvedDate",
+        "downtimeHours",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalibrationRecord": {
+      "title": "CalibrationRecord",
+      "description": "Biomedical instrument calibration certificate and tolerance verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "calibrationDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "performedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "standardUsed": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "result": { "type": "string", "enum": ["Pass", "Fail", "Conditional"] },
+        "deviationNotes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "certificateId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "certificateFileName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "department",
+        "calibrationDate",
+        "dueDate",
+        "performedBy",
+        "standardUsed",
+        "result",
+        "deviationNotes",
+        "certificateId",
+        "certificateFileName",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServiceContract": {
+      "title": "ServiceContract",
+      "description": "OEM warranty, AMC, or CMC maintenance agreement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contractType": { "type": "string", "enum": ["Manufacturer Warranty", "AMC", "CMC"] },
+        "vendor": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contractNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "annualCost": { "type": "number" },
+        "coverageDetails": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "contactPhone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "department",
+        "contractType",
+        "vendor",
+        "contractNumber",
+        "startDate",
+        "endDate",
+        "annualCost",
+        "coverageDetails",
+        "contactPhone",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartOrder": {
+      "title": "PartOrder",
+      "description": "Replacement part purchase order placed with equipment manufacturer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "orderNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "manufacturer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "partName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "partNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "orderedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "orderDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "expectedDeliveryDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "status": { "type": "string", "enum": ["Ordered", "Shipped", "Delivered", "Cancelled"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "orderNumber",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "manufacturer",
+        "department",
+        "partName",
+        "partNumber",
+        "quantity",
+        "unitCost",
+        "orderedBy",
+        "orderDate",
+        "expectedDeliveryDate",
+        "status",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ManufacturerCallLog": {
+      "title": "ManufacturerCallLog",
+      "description": "OEM technical support call log for repeat faults or urgent escalations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "assetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "manufacturer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "supportPhone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "calledBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "calledAt": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "oemReferenceId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "outcomeNotes": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetId",
+        "assetCode",
+        "assetName",
+        "manufacturer",
+        "supportPhone",
+        "calledBy",
+        "calledAt",
+        "reason",
+        "oemReferenceId",
+        "outcomeNotes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "Append-only asset audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "timestamp": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["Administrator", "Biomedical Engineer", "Supervisor", "Department User"] },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "Asset Registered",
+            "Engineer Assigned",
+            "Status Changed",
+            "Equipment Updated",
+            "PM Scheduled",
+            "PM Completed",
+            "Breakdown Reported",
+            "Breakdown Updated",
+            "Breakdown Resolved",
+            "Calibration Logged",
+            "Contract Added",
+            "Part Ordered",
+            "Part Status Updated",
+            "Manufacturer Called"
+          ]
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "details": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "assetId",
+        "assetCode",
+        "timestamp",
+        "actorName",
+        "actorRole",
+        "actionType",
+        "summary",
+        "details",
+        "createdByUid",
+        "createdAt"
+      ]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Public hospital staff roster profile without PII email addresses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Administrator", "Biomedical Engineer", "Supervisor", "Department User"] },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "name",
+        "role",
+        "department",
+        "specialty",
+        "active",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account record isolating PII (email) and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Administrator", "Biomedical Engineer", "Supervisor", "Department User"] },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "role",
+        "department",
+        "specialty",
+        "active",
+        "profileId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Explicit administrator privilege grant keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "Initialization marker tracking first-time cloud dataset seeding.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["biotrack-main"] },
+        "seededByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "seededByUid", "version", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Hospital biomedical equipment inventory."
+    },
+    "/pms/{pmId}": {
+      "schema": { "$ref": "#/entities/PreventiveMaintenance" },
+      "description": "Preventive maintenance work orders and checklists."
+    },
+    "/breakdowns/{ticketId}": {
+      "schema": { "$ref": "#/entities/BreakdownTicket" },
+      "description": "Equipment breakdown tickets and repair logs."
+    },
+    "/calibrations/{calibrationId}": {
+      "schema": { "$ref": "#/entities/CalibrationRecord" },
+      "description": "Equipment calibration certificates and compliance records."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/ServiceContract" },
+      "description": "Manufacturer warranties, AMC, and CMC service contracts."
+    },
+    "/partOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PartOrder" },
+      "description": "OEM replacement spare part purchase orders."
+    },
+    "/manufacturerCalls/{callId}": {
+      "schema": { "$ref": "#/entities/ManufacturerCallLog" },
+      "description": "OEM support call escalations per asset."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogEntry" },
+      "description": "Immutable equipment activity audit trail."
+    },
+    "/staffProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Public hospital staff roster without PII email addresses."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account records containing email PII and RBAC roles."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Explicit administrator privileges."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "System initialization metadata."
+    }
+  }
+}

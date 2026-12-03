@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileCheck, FileDown, Plus, Upload, X } from 'lucide-react';
+import { FileCheck, FileDown, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { TODAY_ISO } from '../data/mockData';
 import type {
   Asset,
@@ -11,6 +11,7 @@ import type {
 import {
   addMonthsISO,
   deriveCalibrationStatus,
+  filterCalibrations,
   hasPermission,
 } from '../utils/biotrackLogic';
 import { exportCalibrationWorkReportExcel } from '../utils/exporters';
@@ -22,6 +23,8 @@ interface CalibrationViewProps {
   users: BioTrackUser[];
   userRole: UserRole;
   onAddCalibration: (record: CalibrationRecord) => void;
+  onUpdateCalibration?: (record: CalibrationRecord) => void;
+  onDeleteCalibration?: (calibrationId: string) => void;
   onSelectAsset: (assetId: string) => void;
 }
 
@@ -33,10 +36,14 @@ export function CalibrationView({
   users,
   userRole,
   onAddCalibration,
+  onUpdateCalibration,
+  onDeleteCalibration,
   onSelectAsset,
 }: CalibrationViewProps) {
   const [tab, setTab] = useState<CalTab>('All');
+  const [query, setQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingCal, setEditingCal] = useState<CalibrationRecord | null>(null);
   const [previewRecord, setPreviewRecord] = useState<CalibrationRecord | null>(null);
   const [lastLoggedCalId, setLastLoggedCalId] = useState<string | null>(null);
 
@@ -56,7 +63,9 @@ export function CalibrationView({
   const [certificateFileName, setCertificateFileName] = useState('');
 
   const canManage = hasPermission(userRole, 'manage_calibration');
+  const canEdit = userRole === 'Administrator';
   const canExport = hasPermission(userRole, 'export_reports');
+  const canDelete = hasPermission(userRole, 'delete_assets');
 
   const lastLoggedCal = lastLoggedCalId
     ? calibrations.find((c) => c.id === lastLoggedCalId) ?? null
@@ -79,16 +88,59 @@ export function CalibrationView({
     ).length,
   };
 
-  const filtered = calibrations.filter((c) => {
-    if (tab === 'All') return true;
-    const st = assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, TODAY_ISO);
-    return st.status === tab;
-  });
+  const filtered = filterCalibrations(calibrations, assets, query, tab, TODAY_ISO);
+
+  const openAddModal = () => {
+    const firstAsset = assets[0];
+    setEditingCal(null);
+    setAssetId(firstAsset?.id ?? '');
+    setCalibrationDate(TODAY_ISO);
+    setDueDate(addMonthsISO(TODAY_ISO, 6));
+    setPerformedBy(firstAsset?.assignedEngineer || engineers[0]?.name || 'Rohan Nair');
+    setStandardUsed('Fluke ProSim 8 Vital Signs Simulator');
+    setResult('Pass');
+    setDeviationNotes('');
+    setCertificateFileName('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (rec: CalibrationRecord) => {
+    setEditingCal(rec);
+    setAssetId(rec.assetId);
+    setCalibrationDate(rec.calibrationDate);
+    setDueDate(rec.dueDate);
+    setPerformedBy(rec.performedBy);
+    setStandardUsed(rec.standardUsed);
+    setResult(rec.result);
+    setDeviationNotes(rec.deviationNotes);
+    setCertificateFileName(rec.certificateFileName);
+    setModalOpen(true);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!standardUsed.trim()) return;
+
+    if (editingCal && onUpdateCalibration) {
+      onUpdateCalibration({
+        ...editingCal,
+        calibrationDate,
+        dueDate,
+        performedBy,
+        standardUsed: standardUsed.trim(),
+        result,
+        deviationNotes: deviationNotes.trim() || 'All measured test points within OEM tolerance.',
+        certificateFileName: certificateFileName || editingCal.certificateFileName,
+      });
+      setModalOpen(false);
+      setEditingCal(null);
+      setDeviationNotes('');
+      setCertificateFileName('');
+      return;
+    }
+
     const asset = assets.find((a) => a.id === assetId);
-    if (!asset || !standardUsed.trim()) return;
+    if (!asset) return;
 
     const certCode = `CAL-${calibrationDate.replace(/-/g, '')}-${asset.assetCode.replace('BIO-', '')}`;
     const newRec: CalibrationRecord = {
@@ -158,35 +210,45 @@ export function CalibrationView({
         </div>
       )}
 
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-          {(['All', 'Overdue', 'Due Soon', 'Compliant'] as CalTab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === t
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t} ({counts[t]})
-            </button>
-          ))}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap sm:items-center gap-3 flex-1">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            {(['All', 'Overdue', 'Due Soon', 'Compliant'] as CalTab[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  tab === t
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t} ({counts[t]})
+              </button>
+            ))}
+          </div>
+
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search certificate #, asset, or analyzer..."
+              aria-label="Search calibration certificates"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+            />
+          </div>
         </div>
 
         {canManage && (
           <button
             type="button"
-            onClick={() => {
-              const firstAsset = assets[0];
-              setAssetId(firstAsset?.id ?? '');
-              if (firstAsset?.assignedEngineer) {
-                setPerformedBy(firstAsset.assignedEngineer);
-              }
-              setModalOpen(true);
-            }}
+            onClick={openAddModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -282,6 +344,26 @@ export function CalibrationView({
                           <FileCheck className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
                           Certificate
                         </button>
+                        {canEdit && onUpdateCalibration && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(rec)}
+                            aria-label={`Edit calibration ${rec.certificateId}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && onDeleteCalibration && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCalibration(rec.id)}
+                            aria-label={`Delete calibration ${rec.certificateId}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -310,11 +392,16 @@ export function CalibrationView({
           <div className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <h2 id="log-cal-title" className="text-base font-semibold text-slate-900">
-                Record Equipment Calibration
+                {editingCal
+                  ? `Edit Calibration Certificate — ${editingCal.certificateId}`
+                  : 'Record Equipment Calibration'}
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingCal(null);
+                }}
                 aria-label="Close calibration modal"
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -329,8 +416,9 @@ export function CalibrationView({
                 <select
                   id="cal-asset"
                   value={assetId}
+                  disabled={Boolean(editingCal)}
                   onChange={(e) => handleAssetChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:border-teal-700 focus:outline-none"
                 >
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -462,7 +550,10 @@ export function CalibrationView({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEditingCal(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
@@ -471,7 +562,7 @@ export function CalibrationView({
                   type="submit"
                   className="px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
                 >
-                  Save Calibration Record
+                  {editingCal ? 'Update Calibration Record' : 'Save Calibration Record'}
                 </button>
               </div>
             </form>

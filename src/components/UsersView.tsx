@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Check, Plus, Shield, UserCheck, X } from 'lucide-react';
+import { Check, Pencil, Plus, Search, Shield, Trash2, UserCheck, X } from 'lucide-react';
 import { DEPARTMENTS } from '../data/mockData';
 import type { BioTrackUser, Permission, UserRole } from '../types/biotrack';
-import { hasPermission } from '../utils/biotrackLogic';
+import { filterUsers, hasPermission } from '../utils/biotrackLogic';
 
 interface UsersViewProps {
   users: BioTrackUser[];
@@ -10,6 +10,9 @@ interface UsersViewProps {
   onSwitchUser: (userId: string) => void;
   onAddUser: (user: BioTrackUser) => void;
   onToggleUserActive: (userId: string) => void;
+  onUpdateUserRole?: (userId: string, nextRole: UserRole) => void;
+  onUpdateUserProfile?: (user: BioTrackUser) => void;
+  onDeleteUser?: (userId: string) => void;
 }
 
 const ROLES: UserRole[] = [
@@ -40,8 +43,14 @@ export function UsersView({
   onSwitchUser,
   onAddUser,
   onToggleUserActive,
+  onUpdateUserRole,
+  onUpdateUserProfile,
+  onDeleteUser,
 }: UsersViewProps) {
+  const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<BioTrackUser | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('Biomedical Engineer');
@@ -49,10 +58,46 @@ export function UsersView({
   const [specialty, setSpecialty] = useState('');
 
   const canManageUsers = hasPermission(currentUser.role, 'manage_users');
+  const filteredUsers = filterUsers(users, query, roleFilter);
+
+  const openAddModal = () => {
+    setEditingUser(null);
+    setName('');
+    setEmail('');
+    setRole('Biomedical Engineer');
+    setDepartment('Biomedical Engineering');
+    setSpecialty('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (user: BioTrackUser) => {
+    setEditingUser(user);
+    setName(user.name);
+    setEmail(user.email);
+    setRole(user.role);
+    setDepartment(user.department);
+    setSpecialty(user.specialty);
+    setModalOpen(true);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) return;
+    if (!name.trim()) return;
+
+    if (editingUser && onUpdateUserProfile) {
+      onUpdateUserProfile({
+        ...editingUser,
+        name: name.trim(),
+        role,
+        department,
+        specialty: specialty.trim() || role,
+      });
+      setModalOpen(false);
+      setEditingUser(null);
+      return;
+    }
+
+    if (!email.trim()) return;
     onAddUser({
       id: `usr-${Date.now()}`,
       name: name.trim(),
@@ -72,7 +117,7 @@ export function UsersView({
     <div className="space-y-6">
       {/* Staff Directory */}
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               Hospital Engineering & Clinical Users
@@ -81,16 +126,47 @@ export function UsersView({
               Signed in as <strong>{currentUser.name}</strong> ({currentUser.role})
             </p>
           </div>
-          {canManageUsers && (
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[200px]">
+              <Search
+                className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search name, dept, or specialty..."
+                aria-label="Search hospital users"
+                className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as 'All' | UserRole)}
+              aria-label="Filter users by role"
+              className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:border-teal-700 focus:outline-none"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add User
-            </button>
-          )}
+              <option value="All">All Roles</option>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add User
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -105,7 +181,7 @@ export function UsersView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {users.map((u) => {
+              {filteredUsers.map((u) => {
                 const isCurrent = u.id === currentUser.id;
                 return (
                   <tr key={u.id} className="hover:bg-slate-50">
@@ -114,7 +190,22 @@ export function UsersView({
                       <div className="font-mono text-xs text-slate-500">{u.email}</div>
                     </td>
                     <td className="py-2.5 px-4 text-xs font-medium text-slate-800 whitespace-nowrap">
-                      {u.role}
+                      {canManageUsers && !isCurrent && onUpdateUserRole ? (
+                        <select
+                          aria-label={`Change role for ${u.name}`}
+                          value={u.role}
+                          onChange={(e) => onUpdateUserRole(u.id, e.target.value as UserRole)}
+                          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-teal-700 focus:outline-none"
+                        >
+                          {ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        u.role
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-600">
                       <div>{u.department}</div>
@@ -130,7 +221,7 @@ export function UsersView({
                       </span>
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5">
                         {u.active && !isCurrent && (
                           <button
                             type="button"
@@ -144,6 +235,16 @@ export function UsersView({
                         {isCurrent && (
                           <span className="text-xs font-medium text-slate-500">Current Session</span>
                         )}
+                        {canManageUsers && onUpdateUserProfile && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            aria-label={`Edit user ${u.name}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                         {canManageUsers && !isCurrent && (
                           <button
                             type="button"
@@ -153,11 +254,28 @@ export function UsersView({
                             {u.active ? 'Suspend' : 'Activate'}
                           </button>
                         )}
+                        {canManageUsers && !isCurrent && onDeleteUser && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteUser(u.id)}
+                            aria-label={`Delete user ${u.name}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 );
               })}
+              {filteredUsers.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-10 px-4 text-center text-sm text-slate-500">
+                    No staff users match the current search or role filter.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -217,7 +335,7 @@ export function UsersView({
         </div>
       </section>
 
-      {/* Add User Modal */}
+      {/* Add / Edit User Modal */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
@@ -228,11 +346,14 @@ export function UsersView({
           <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <h2 id="add-user-title" className="text-base font-semibold text-slate-900">
-                Add System User
+                {editingUser ? `Edit Staff Profile — ${editingUser.name}` : 'Add System User'}
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingUser(null);
+                }}
                 aria-label="Close add user modal"
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -260,10 +381,11 @@ export function UsersView({
                 <input
                   id="usr-email"
                   type="email"
-                  required
+                  required={!editingUser}
+                  disabled={Boolean(editingUser)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-500 focus:border-teal-700 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -295,6 +417,7 @@ export function UsersView({
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
                   >
                     <option value="Biomedical Engineering">Biomedical Engineering</option>
+                    <option value="Clinical Administration">Clinical Administration</option>
                     {DEPARTMENTS.map((d) => (
                       <option key={d} value={d}>
                         {d}
@@ -319,7 +442,10 @@ export function UsersView({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEditingUser(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
@@ -328,7 +454,7 @@ export function UsersView({
                   type="submit"
                   className="px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
                 >
-                  Create User
+                  {editingUser ? 'Save Profile' : 'Create User'}
                 </button>
               </div>
             </form>

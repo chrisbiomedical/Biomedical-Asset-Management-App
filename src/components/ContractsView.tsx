@@ -1,14 +1,21 @@
 import { useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { TODAY_ISO } from '../data/mockData';
 import type { Asset, ContractType, ServiceContract, UserRole } from '../types/biotrack';
-import { addMonthsISO, deriveContractStatus, hasPermission } from '../utils/biotrackLogic';
+import {
+  addMonthsISO,
+  deriveContractStatus,
+  filterContracts,
+  hasPermission,
+} from '../utils/biotrackLogic';
 
 interface ContractsViewProps {
   contracts: ServiceContract[];
   assets: Asset[];
   userRole: UserRole;
   onAddContract: (contract: ServiceContract) => void;
+  onUpdateContract?: (contract: ServiceContract) => void;
+  onDeleteContract?: (contractId: string) => void;
   onSelectAsset: (assetId: string) => void;
 }
 
@@ -19,10 +26,14 @@ export function ContractsView({
   assets,
   userRole,
   onAddContract,
+  onUpdateContract,
+  onDeleteContract,
   onSelectAsset,
 }: ContractsViewProps) {
   const [tab, setTab] = useState<ContractTab>('All');
+  const [query, setQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingContract, setEditingContract] = useState<ServiceContract | null>(null);
 
   const [assetId, setAssetId] = useState(assets[0]?.id ?? '');
   const [contractType, setContractType] = useState<ContractType>('AMC');
@@ -35,6 +46,7 @@ export function ContractsView({
   const [contactPhone, setContactPhone] = useState('+1 (800) 555-0199');
 
   const canManage = hasPermission(userRole, 'manage_contracts');
+  const canDelete = hasPermission(userRole, 'delete_assets');
 
   const enriched = contracts.map((c) => ({
     ...c,
@@ -48,69 +60,137 @@ export function ContractsView({
     Active: enriched.filter((c) => c.derived.status === 'Active').length,
   };
 
-  const filtered = enriched.filter((c) => (tab === 'All' ? true : c.derived.status === tab));
+  const filtered = filterContracts(contracts, query, tab, TODAY_ISO);
+  const activeAnnualSpend = enriched
+    .filter((c) => c.derived.status !== 'Expired')
+    .reduce((sum, c) => sum + (c.annualCost || 0), 0);
+
+  const openAddModal = () => {
+    setEditingContract(null);
+    setAssetId(assets[0]?.id ?? '');
+    setContractType('AMC');
+    setVendor('');
+    setContractNumber('');
+    setStartDate(TODAY_ISO);
+    setEndDate(addMonthsISO(TODAY_ISO, 12));
+    setAnnualCost('3500');
+    setCoverageDetails('');
+    setContactPhone('+1 (800) 555-0199');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (contract: ServiceContract) => {
+    setEditingContract(contract);
+    setAssetId(contract.assetId);
+    setContractType(contract.contractType);
+    setVendor(contract.vendor);
+    setContractNumber(contract.contractNumber);
+    setStartDate(contract.startDate);
+    setEndDate(contract.endDate);
+    setAnnualCost(String(contract.annualCost));
+    setCoverageDetails(contract.coverageDetails);
+    setContactPhone(contract.contactPhone);
+    setModalOpen(true);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const asset = assets.find((a) => a.id === assetId);
-    if (!asset || !vendor.trim() || !contractNumber.trim()) return;
+    if (!vendor.trim() || !contractNumber.trim()) return;
 
-    const newContract: ServiceContract = {
-      id: `ctr-${Date.now()}`,
-      assetId: asset.id,
-      assetCode: asset.assetCode,
-      assetName: asset.name,
-      department: asset.department,
-      contractType,
-      vendor: vendor.trim(),
-      contractNumber: contractNumber.trim(),
-      startDate,
-      endDate,
-      annualCost: Math.max(0, Number(annualCost) || 0),
-      coverageDetails: coverageDetails.trim() || `${contractType} preventive and breakdown service coverage.`,
-      contactPhone: contactPhone.trim(),
-    };
+    if (editingContract && onUpdateContract) {
+      onUpdateContract({
+        ...editingContract,
+        contractType,
+        vendor: vendor.trim(),
+        contractNumber: contractNumber.trim(),
+        startDate,
+        endDate,
+        annualCost: Math.max(0, Number(annualCost) || 0),
+        coverageDetails:
+          coverageDetails.trim() || `${contractType} preventive and breakdown service coverage.`,
+        contactPhone: contactPhone.trim() || '+1-800-555-0199',
+      });
+    } else {
+      const asset = assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      const newContract: ServiceContract = {
+        id: `ctr-${Date.now()}`,
+        assetId: asset.id,
+        assetCode: asset.assetCode,
+        assetName: asset.name,
+        department: asset.department,
+        contractType,
+        vendor: vendor.trim(),
+        contractNumber: contractNumber.trim(),
+        startDate,
+        endDate,
+        annualCost: Math.max(0, Number(annualCost) || 0),
+        coverageDetails:
+          coverageDetails.trim() || `${contractType} preventive and breakdown service coverage.`,
+        contactPhone: contactPhone.trim() || '+1-800-555-0199',
+      };
+      onAddContract(newContract);
+    }
 
-    onAddContract(newContract);
     setModalOpen(false);
-    setVendor('');
-    setContractNumber('');
-    setCoverageDetails('');
+    setEditingContract(null);
   };
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-          {(['All', 'Expiring Soon', 'Expired', 'Active'] as ContractTab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === t
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t} ({counts[t]})
-            </button>
-          ))}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap sm:items-center gap-3 flex-1">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            {(['All', 'Expiring Soon', 'Expired', 'Active'] as ContractTab[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  tab === t
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t} ({counts[t]})
+              </button>
+            ))}
+          </div>
+
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search contract #, vendor, or asset..."
+              aria-label="Search warranty and service contracts"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+            />
+          </div>
         </div>
 
-        {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setAssetId(assets[0]?.id ?? '');
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Add Contract
-          </button>
-        )}
+        <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+          <div className="text-xs text-slate-600 whitespace-nowrap">
+            Active Annual Spend:{' '}
+            <strong className="font-mono text-slate-900 tabular-nums">
+              ${activeAnnualSpend.toLocaleString()}/yr
+            </strong>
+          </div>
+          {canManage && (
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add Contract
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -120,10 +200,11 @@ export function ContractsView({
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
                 <th className="py-2.5 px-4">Contract #</th>
                 <th className="py-2.5 px-4">Equipment</th>
-                <th className="py-2.5 px-4">Type & Vendor</th>
+                <th className="py-2.5 px-4">Type &amp; Vendor</th>
                 <th className="py-2.5 px-4">Term</th>
                 <th className="py-2.5 px-4 text-right">Annual Cost</th>
                 <th className="py-2.5 px-4">Expiry Status</th>
+                {(canManage || canDelete) && <th className="py-2.5 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -175,13 +256,43 @@ export function ContractsView({
                           : `${daysRemaining}d remaining`}
                       </div>
                     </td>
+                    {(canManage || canDelete) && (
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {canManage && onUpdateContract && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(ctr)}
+                              aria-label={`Edit contract ${ctr.contractNumber}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                              Edit / Renew
+                            </button>
+                          )}
+                          {canDelete && onDeleteContract && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteContract(ctr.id)}
+                              aria-label={`Delete contract ${ctr.contractNumber}`}
+                              className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-12 px-4 text-center text-sm text-slate-500">
-                    No contracts match this status filter.
+                  <td
+                    colSpan={canManage || canDelete ? 7 : 6}
+                    className="py-12 px-4 text-center text-sm text-slate-500"
+                  >
+                    No contracts match this status or search filter.
                   </td>
                 </tr>
               )}
@@ -200,11 +311,16 @@ export function ContractsView({
           <div className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <h2 id="add-contract-title" className="text-base font-semibold text-slate-900">
-                Add Warranty / AMC / CMC Contract
+                {editingContract
+                  ? `Edit / Renew Contract — ${editingContract.contractNumber}`
+                  : 'Add Warranty / AMC / CMC Contract'}
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingContract(null);
+                }}
                 aria-label="Close contract modal"
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -219,8 +335,9 @@ export function ContractsView({
                 <select
                   id="ctr-asset"
                   value={assetId}
+                  disabled={Boolean(editingContract)}
                   onChange={(e) => setAssetId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -352,7 +469,10 @@ export function ContractsView({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEditingContract(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
@@ -361,7 +481,7 @@ export function ContractsView({
                   type="submit"
                   className="px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
                 >
-                  Save Contract
+                  {editingContract ? 'Update Contract' : 'Save Contract'}
                 </button>
               </div>
             </form>

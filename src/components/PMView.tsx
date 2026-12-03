@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { ClipboardCheck, FileDown, Plus, X } from 'lucide-react';
+import { ClipboardCheck, FileDown, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { DEFAULT_PM_CHECKLIST, TODAY_ISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
   PMFrequency,
+  PMStatus,
   PreventiveMaintenance,
   UserRole,
 } from '../types/biotrack';
-import { derivePMStatus, hasPermission } from '../utils/biotrackLogic';
+import { derivePMStatus, filterPreventiveMaintenances, hasPermission } from '../utils/biotrackLogic';
 import { exportPMWorkReportExcel } from '../utils/exporters';
 import { PMStatusLabel } from './StatusText';
 
@@ -18,6 +19,8 @@ interface PMViewProps {
   users: BioTrackUser[];
   userRole: UserRole;
   onSchedulePM: (pm: PreventiveMaintenance) => void;
+  onUpdatePM?: (pm: PreventiveMaintenance) => void;
+  onDeletePM?: (pmId: string) => void;
   onCompletePM: (
     pmId: string,
     completionData: {
@@ -38,11 +41,15 @@ export function PMView({
   users,
   userRole,
   onSchedulePM,
+  onUpdatePM,
+  onDeletePM,
   onCompletePM,
   onSelectAsset,
 }: PMViewProps) {
   const [tab, setTab] = useState<PMTab>('All');
+  const [query, setQuery] = useState('');
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [editingPm, setEditingPm] = useState<PreventiveMaintenance | null>(null);
   const [executePm, setExecutePm] = useState<PreventiveMaintenance | null>(null);
   const [lastCompletedPmId, setLastCompletedPmId] = useState<string | null>(null);
 
@@ -50,13 +57,14 @@ export function PMView({
     (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Supervisor'),
   );
 
-  // Schedule form state
+  // Schedule / Edit PM form state
   const [assetId, setAssetId] = useState(assets[0]?.id ?? '');
   const [frequency, setFrequency] = useState<PMFrequency>('Quarterly');
   const [scheduledDate, setScheduledDate] = useState(TODAY_ISO);
   const [assignedEngineer, setAssignedEngineer] = useState(
     assets[0]?.assignedEngineer || engineers[0]?.name || 'Rohan Nair',
   );
+  const [pmStatusEdit, setPmStatusEdit] = useState<PMStatus>('Scheduled');
   const [remarks, setRemarks] = useState('');
 
   // Execute PM modal state
@@ -66,8 +74,10 @@ export function PMView({
   const [completedDate, setCompletedDate] = useState(TODAY_ISO);
 
   const canSchedule = hasPermission(userRole, 'schedule_pm');
+  const canAssignEngineer = hasPermission(userRole, 'assign_engineer');
   const canExecute = hasPermission(userRole, 'execute_pm');
   const canExport = hasPermission(userRole, 'export_reports');
+  const canDelete = hasPermission(userRole, 'delete_assets');
 
   const lastCompletedPm = lastCompletedPmId
     ? pms.find((p) => p.id === lastCompletedPmId) ?? null
@@ -78,12 +88,7 @@ export function PMView({
     effectiveStatus: derivePMStatus(pm, TODAY_ISO),
   }));
 
-  const filtered = enriched.filter((pm) => {
-    if (tab === 'All') return true;
-    if (tab === 'Overdue') return pm.effectiveStatus === 'Overdue';
-    if (tab === 'Completed') return pm.effectiveStatus === 'Completed';
-    return pm.effectiveStatus === 'Scheduled' || pm.effectiveStatus === 'In Progress';
-  });
+  const filtered = filterPreventiveMaintenances(pms, query, tab, TODAY_ISO);
 
   const counts = {
     All: enriched.length,
@@ -94,8 +99,44 @@ export function PMView({
     Completed: enriched.filter((p) => p.effectiveStatus === 'Completed').length,
   };
 
+  const openNewScheduleModal = () => {
+    setEditingPm(null);
+    const firstAsset = assets[0];
+    setAssetId(firstAsset?.id ?? '');
+    setFrequency('Quarterly');
+    setScheduledDate(TODAY_ISO);
+    setAssignedEngineer(firstAsset?.assignedEngineer || engineers[0]?.name || 'Rohan Nair');
+    setPmStatusEdit('Scheduled');
+    setRemarks('');
+    setScheduleOpen(true);
+  };
+
+  const openEditScheduleModal = (pm: PreventiveMaintenance) => {
+    setEditingPm(pm);
+    setAssetId(pm.assetId);
+    setFrequency(pm.frequency);
+    setScheduledDate(pm.scheduledDate);
+    setAssignedEngineer(pm.assignedEngineer);
+    setPmStatusEdit(pm.status);
+    setRemarks(pm.remarks);
+    setScheduleOpen(true);
+  };
+
   const handleScheduleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingPm && onUpdatePM) {
+      onUpdatePM({
+        ...editingPm,
+        scheduledDate,
+        assignedEngineer: canAssignEngineer ? assignedEngineer : editingPm.assignedEngineer,
+        status: pmStatusEdit === 'Completed' ? 'Scheduled' : pmStatusEdit,
+        remarks: remarks.trim() || 'Routine preventive maintenance inspection.',
+      });
+      setScheduleOpen(false);
+      setEditingPm(null);
+      return;
+    }
+
     const asset = assets.find((a) => a.id === assetId);
     if (!asset) return;
 
@@ -188,35 +229,45 @@ export function PMView({
         </div>
       )}
 
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-          {(['All', 'Upcoming', 'Overdue', 'Completed'] as PMTab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === t
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t} ({counts[t]})
-            </button>
-          ))}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap sm:items-center gap-3 flex-1">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            {(['All', 'Upcoming', 'Overdue', 'Completed'] as PMTab[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  tab === t
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t} ({counts[t]})
+              </button>
+            ))}
+          </div>
+
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search asset, department, or engineer..."
+              aria-label="Search preventive maintenance schedules"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+            />
+          </div>
         </div>
 
         {canSchedule && (
           <button
             type="button"
-            onClick={() => {
-              const firstAsset = assets[0];
-              setAssetId(firstAsset?.id ?? '');
-              if (firstAsset?.assignedEngineer) {
-                setAssignedEngineer(firstAsset.assignedEngineer);
-              }
-              setScheduleOpen(true);
-            }}
+            onClick={openNewScheduleModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -277,37 +328,60 @@ export function PMView({
                       <PMStatusLabel status={pm.effectiveStatus} />
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      {pm.effectiveStatus !== 'Completed' && canExecute ? (
-                        <button
-                          type="button"
-                          onClick={() => openExecuteModal(pm)}
-                          aria-label={`Execute PM for ${pm.assetCode}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100"
-                        >
-                          <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                          Execute PM
-                        </button>
-                      ) : pm.effectiveStatus === 'Completed' && canExport ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            exportPMWorkReportExcel(
-                              pm,
-                              assets.find((a) => a.id === pm.assetId),
-                              TODAY_ISO,
-                            )
-                          }
-                          aria-label={`Download PM work report for ${pm.assetCode}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                        >
-                          <FileDown className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                          Work Report
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">
-                          {pm.effectiveStatus === 'Completed' ? 'Archived' : 'Read only'}
-                        </span>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {pm.effectiveStatus !== 'Completed' && canSchedule && canAssignEngineer && onUpdatePM && (
+                          <button
+                            type="button"
+                            onClick={() => openEditScheduleModal(pm)}
+                            aria-label={`Reschedule PM for ${pm.assetCode}`}
+                            title="Reschedule / Reassign PM"
+                            className="p-1.5 rounded-md text-slate-500 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {pm.effectiveStatus !== 'Completed' && canExecute ? (
+                          <button
+                            type="button"
+                            onClick={() => openExecuteModal(pm)}
+                            aria-label={`Execute PM for ${pm.assetCode}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100"
+                          >
+                            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            Execute PM
+                          </button>
+                        ) : pm.effectiveStatus === 'Completed' && canExport ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportPMWorkReportExcel(
+                                pm,
+                                assets.find((a) => a.id === pm.assetId),
+                                TODAY_ISO,
+                              )
+                            }
+                            aria-label={`Download PM work report for ${pm.assetCode}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                          >
+                            <FileDown className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                            Work Report
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">
+                            {pm.effectiveStatus === 'Completed' ? 'Archived' : 'Read only'}
+                          </span>
+                        )}
+                        {canDelete && onDeletePM && (
+                          <button
+                            type="button"
+                            onClick={() => onDeletePM(pm.id)}
+                            aria-label={`Delete PM for ${pm.assetCode}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -315,7 +389,7 @@ export function PMView({
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={8} className="py-12 px-4 text-center text-sm text-slate-500">
-                    No preventive maintenance tasks found in this category.
+                    No preventive maintenance tasks found matching your filter.
                   </td>
                 </tr>
               )}
@@ -324,7 +398,7 @@ export function PMView({
         </div>
       </div>
 
-      {/* Schedule PM Modal */}
+      {/* Schedule / Reschedule PM Modal */}
       {scheduleOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
@@ -335,11 +409,16 @@ export function PMView({
           <div className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <h2 id="schedule-pm-title" className="text-base font-semibold text-slate-900">
-                Schedule Preventive Maintenance
+                {editingPm
+                  ? `Reschedule PM — ${editingPm.assetCode}`
+                  : 'Schedule Preventive Maintenance'}
               </h2>
               <button
                 type="button"
-                onClick={() => setScheduleOpen(false)}
+                onClick={() => {
+                  setScheduleOpen(false);
+                  setEditingPm(null);
+                }}
                 aria-label="Close schedule PM modal"
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -354,8 +433,9 @@ export function PMView({
                 <select
                   id="pm-asset"
                   value={assetId}
+                  disabled={Boolean(editingPm)}
                   onChange={(e) => handleAssetChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -373,8 +453,9 @@ export function PMView({
                   <select
                     id="pm-freq"
                     value={frequency}
+                    disabled={Boolean(editingPm)}
                     onChange={(e) => setFrequency(e.target.value as PMFrequency)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     <option value="Quarterly">Quarterly</option>
                     <option value="Semi-Annual">Semi-Annual</option>
@@ -397,22 +478,42 @@ export function PMView({
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="pm-engineer" className="block text-xs font-medium text-slate-700 mb-1">
-                  Assign Biomedical Engineer
-                </label>
-                <select
-                  id="pm-engineer"
-                  value={assignedEngineer}
-                  onChange={(e) => setAssignedEngineer(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
-                >
-                  {engineers.map((u) => (
-                    <option key={u.id} value={u.name}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
+              <div className={editingPm ? 'grid grid-cols-2 gap-4' : ''}>
+                <div>
+                  <label htmlFor="pm-engineer" className="block text-xs font-medium text-slate-700 mb-1">
+                    Assign Biomedical Engineer
+                  </label>
+                  <select
+                    id="pm-engineer"
+                    value={assignedEngineer}
+                    disabled={Boolean(editingPm && !canAssignEngineer)}
+                    onChange={(e) => setAssignedEngineer(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                  >
+                    {engineers.map((u) => (
+                      <option key={u.id} value={u.name}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {editingPm && (
+                  <div>
+                    <label htmlFor="pm-edit-status" className="block text-xs font-medium text-slate-700 mb-1">
+                      Workflow Status
+                    </label>
+                    <select
+                      id="pm-edit-status"
+                      value={pmStatusEdit === 'Completed' ? 'Scheduled' : pmStatusEdit}
+                      onChange={(e) => setPmStatusEdit(e.target.value as PMStatus)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                    >
+                      <option value="Scheduled">Scheduled</option>
+                      <option value="In Progress">In Progress</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -432,7 +533,10 @@ export function PMView({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setScheduleOpen(false)}
+                  onClick={() => {
+                    setScheduleOpen(false);
+                    setEditingPm(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
@@ -441,7 +545,7 @@ export function PMView({
                   type="submit"
                   className="px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
                 >
-                  Save Schedule
+                  {editingPm ? 'Update PM Schedule' : 'Save Schedule'}
                 </button>
               </div>
             </form>
@@ -481,7 +585,7 @@ export function PMView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold text-slate-700">
-                    Biomedical Safety & Inspection Checklist
+                    Biomedical Safety &amp; Inspection Checklist
                   </span>
                   <button
                     type="button"

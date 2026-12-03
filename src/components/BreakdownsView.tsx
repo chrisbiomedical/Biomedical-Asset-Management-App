@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, FileDown, PhoneCall, Wrench, X } from 'lucide-react';
-import { getManufacturerSupport, TODAY_ISO } from '../data/mockData';
+import { AlertTriangle, FileDown, PhoneCall, Search, Trash2, Wrench, X } from 'lucide-react';
+import { DEPARTMENTS, getManufacturerSupport, TODAY_ISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -10,6 +10,7 @@ import type {
   UserRole,
 } from '../types/biotrack';
 import {
+  filterBreakdowns,
   generateNextTicketNumber,
   getMachineComplaintStats,
   hasPermission,
@@ -36,6 +37,7 @@ interface BreakdownsViewProps {
     },
   ) => void;
   onSelectAsset: (assetId: string) => void;
+  onDeleteBreakdown?: (ticketId: string) => void;
   onOpenPartsOrCallOem?: (assetId: string) => void;
 }
 
@@ -50,9 +52,12 @@ export function BreakdownsView({
   onReportBreakdown,
   onResolveBreakdown,
   onSelectAsset,
+  onDeleteBreakdown,
   onOpenPartsOrCallOem,
 }: BreakdownsViewProps) {
   const [tab, setTab] = useState<BreakdownTab>('All');
+  const [query, setQuery] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('All');
   const [reportOpen, setReportOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState<BreakdownTicket | null>(null);
   const [lastResolvedTicketId, setLastResolvedTicketId] = useState<string | null>(null);
@@ -80,6 +85,7 @@ export function BreakdownsView({
   const canResolve = hasPermission(userRole, 'resolve_breakdown');
   const canExport = hasPermission(userRole, 'export_reports');
   const canOrderOrCallOem = hasPermission(userRole, 'order_parts');
+  const canDelete = hasPermission(userRole, 'delete_assets');
 
   const lastResolvedTicket = lastResolvedTicketId
     ? breakdowns.find((b) => b.id === lastResolvedTicketId) ?? null
@@ -89,7 +95,7 @@ export function BreakdownsView({
   const escalatedMachines = complaintStats.filter((s) => s.needsOemEscalation);
   const complaintStatByAssetId = new Map(complaintStats.map((s) => [s.asset.id, s]));
 
-  const filtered = breakdowns.filter((b) => (tab === 'All' ? true : b.status === tab));
+  const filtered = filterBreakdowns(breakdowns, query, tab, departmentFilter);
 
   const counts: Record<BreakdownTab, number> = {
     All: breakdowns.length,
@@ -252,24 +258,55 @@ export function BreakdownsView({
         </div>
       )}
 
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-          {(['All', 'Open', 'In Progress', 'Awaiting Parts', 'Resolved'] as BreakdownTab[]).map(
-            (t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  tab === t
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {t} ({counts[t]})
-              </button>
-            ),
-          )}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap sm:items-center gap-3 flex-1">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            {(['All', 'Open', 'In Progress', 'Awaiting Parts', 'Resolved'] as BreakdownTab[]).map(
+              (t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTab(t)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    tab === t
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t} ({counts[t]})
+                </button>
+              ),
+            )}
+          </div>
+
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search ticket #, asset, or fault..."
+              aria-label="Search breakdown tickets"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            aria-label="Filter breakdowns by department"
+            className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 focus:border-teal-700 focus:outline-none"
+          >
+            <option value="All">All Departments</option>
+            {DEPARTMENTS.map((dept) => (
+              <option key={dept} value={dept}>
+                {dept}
+              </option>
+            ))}
+          </select>
         </div>
 
         {canReport && (
@@ -394,6 +431,16 @@ export function BreakdownsView({
                           ticket.status !== 'Resolved' && (
                             <span className="text-xs text-slate-400">Assigned</span>
                           )
+                        )}
+                        {canDelete && onDeleteBreakdown && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBreakdown(ticket.id)}
+                            aria-label={`Delete ticket ${ticket.ticketNumber}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
                         )}
                       </div>
                     </td>

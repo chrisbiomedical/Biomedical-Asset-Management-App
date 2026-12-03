@@ -159,6 +159,7 @@ export type NavSection =
   | 'contracts'
   | 'parts'
   | 'reports'
+  | 'audit'
   | 'users';
 
 export interface DashboardMetrics {
@@ -423,5 +424,88 @@ export interface FloorPlanDepartmentZone {
   locations: FloorPlanLocationNode[];
   assets: Asset[];
   openTickets: BreakdownTicket[];
+}
+
+export type GlobalSearchEntityType =
+  | 'asset'
+  | 'breakdown'
+  | 'calibration'
+  | 'contract'
+  | 'partOrder';
+
+export type AssetSortField =
+  | 'assetCode'
+  | 'name'
+  | 'department'
+  | 'remainingValue'
+  | 'warrantyEnd'
+  | 'status';
+
+export type SortDirection = 'asc' | 'desc';
+
+export interface GlobalSearchHit {
+  id: string;
+  entityType: GlobalSearchEntityType;
+  assetId: string;
+  code: string;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  department: string;
+}
+
+export interface BioTrackBackupCollections {
+  assets: Asset[];
+  pms: PreventiveMaintenance[];
+  breakdowns: BreakdownTicket[];
+  calibrations: CalibrationRecord[];
+  contracts: ServiceContract[];
+  partOrders: PartOrder[];
+  manufacturerCalls: ManufacturerCallLog[];
+  activityLogs: ActivityLogEntry[];
+  users: BioTrackUser[];
+}
+
+export interface BioTrackDatabaseBackup {
+  version: 1;
+  app: 'BioTrack';
+  orgId: 'biotrack-main';
+  exportedAt: string;
+  storageMode: 'Cloud Firestore' | 'Local Browser Storage';
+  exportedBy: string;
+  counts: {
+    assets: number;
+    pms: number;
+    breakdowns: number;
+    calibrations: number;
+    contracts: number;
+    partOrders: number;
+    manufacturerCalls: number;
+    activityLogs: number;
+    users: number;
+  };
+  collections: BioTrackBackupCollections;
+}
+
+export interface CsvAssetImportResult {
+  importedAssets: Asset[];
+  skippedRows: Array<{ rowNumber: number; reason: string }>;
+}
+
+export type ToastTone = 'success' | 'info' | 'error';
+
+export interface AppToast {
+  id: string;
+  tone: ToastTone;
+  title: string;
+  detail?: string;
+}
+
+export interface ConfirmDialogConfig {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone: 'danger' | 'warning';
+  onConfirm: () => void;
 }
 

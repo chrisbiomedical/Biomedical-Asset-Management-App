@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import type {
   ActivityLogEntry,
   Asset,
+  BioTrackDatabaseBackup,
   BreakdownTicket,
   CalibrationRecord,
   ComprehensiveReportSegmentSelection,
@@ -636,6 +637,80 @@ export function exportAllDataPdf(
 ): string {
   const { doc, fileName } = buildAllDataPdfDocument(data, segments);
   doc.save(fileName);
+  return fileName;
+}
+
+export function exportDatabaseBackupJson(backup: BioTrackDatabaseBackup): string {
+  const datePart = backup.exportedAt.slice(0, 10) || 'backup';
+  const fileName = `BioTrack_Database_Backup_${datePart}.json`;
+  const json = JSON.stringify(backup, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return fileName;
+}
+
+export function downloadAssetCsvTemplate(): string {
+  const fileName = 'BioTrack_Equipment_Import_Template.csv';
+  const headers = [
+    'assetCode',
+    'name',
+    'category',
+    'manufacturer',
+    'model',
+    'serialNumber',
+    'department',
+    'location',
+    'assignedEngineer',
+    'purchaseDate',
+    'purchaseCost',
+    'expectedLifecycleYears',
+    'warrantyEnd',
+    'status',
+    'riskClass',
+    'safetyCertificationName',
+    'safetyCertificationExpiry',
+    'notes',
+  ];
+  const sampleRow = [
+    '',
+    'BeneVision N17 Patient Monitor',
+    'Patient Monitoring',
+    'Mindray',
+    'N17',
+    'SN-MR-N17-8842',
+    'ICU',
+    'ICU Bay 09',
+    'Rohan Nair',
+    '2026-11-19',
+    '18500',
+    '8',
+    '2028-11-19',
+    'Operational',
+    'High',
+    'IEC 60601-1 Electrical Safety',
+    '2027-11-19',
+    'Leave assetCode blank to auto-assign next sequential BIO code',
+  ];
+  const escape = (val: string) =>
+    val.includes(',') || val.includes('"') ? `"${val.replace(/"/g, '""')}"` : val;
+
+  const csvContent = `${headers.join(',')}\n${sampleRow.map(escape).join(',')}\n`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
   return fileName;
 }
 

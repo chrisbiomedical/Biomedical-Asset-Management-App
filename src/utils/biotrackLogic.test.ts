@@ -5,6 +5,7 @@ import {
   aggregateOrdersByEngineer,
   buildAssetUpdateAuditEntries,
   buildComprehensiveReportData,
+  buildDatabaseBackupPayload,
   buildMachineWorkSummary,
   calculateEquipmentDepreciation,
   classifyEquipmentDensity,
@@ -24,16 +25,27 @@ import {
   deriveContractStatus,
   derivePMStatus,
   deriveSafetyCertificationStatus,
+  filterActivityLogs,
   filterAssets,
+  filterBreakdowns,
+  filterCalibrations,
+  filterContracts,
+  filterPartOrders,
+  filterPreventiveMaintenances,
+  filterUsers,
   generateNextAssetCode,
   generateNextOrderNumber,
   getAssetActivityLogs,
   getMachineComplaintStats,
   hasPermission,
+  parseAssetsCsvImport,
+  parseDatabaseBackupPayload,
   resolveAssetLifecycleYears,
   resolveBreakdownTransition,
   resolveComprehensiveReportSections,
+  searchGlobalEntities,
   shiftYearMonth,
+  sortAssets,
 } from './biotrackLogic';
 import { buildAllDataPdfDocument } from './exporters';
 import type {
@@ -1483,10 +1495,335 @@ test('computeFloorPlanDepartments maps equipment density tiers, room bay nodes, 
   assert.equal(nicu.breakdownSeverity, 'Nominal');
 });
 
+test('searchGlobalEntities finds assets, breakdown tickets, and calibration certificates', () => {
+  const tickets: BreakdownTicket[] = [
+    {
+      id: 'bd-g1',
+      ticketNumber: 'BD-2999',
+      assetId: 'a2',
+      assetCode: 'BIO-1002',
+      assetName: 'Evita V600 Ventilator',
+      department: 'ICU',
+      location: 'ICU Bed 04',
+      reportedBy: 'Nurse',
+      reportedDate: REF_DATE,
+      priority: 'Critical',
+      faultDescription: 'Turbine pressure alarm',
+      assignedEngineer: 'Priya Menon',
+      diagnosis: '',
+      correctiveAction: '',
+      status: 'Open',
+      downtimeHours: 2,
+    },
+  ];
+  const calibrations: CalibrationRecord[] = [
+    {
+      id: 'cal-g1',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'IntelliVue MX800 Patient Monitor',
+      department: 'ICU',
+      calibrationDate: '2026-08-01',
+      dueDate: '2027-02-01',
+      performedBy: 'Rohan Nair',
+      standardUsed: 'Fluke ProSim 8',
+      result: 'Pass',
+      deviationNotes: 'Within spec',
+      certificateId: 'CAL-20260801-1001',
+      certificateFileName: 'cert.pdf',
+    },
+  ];
 
+  const byAssetCode = searchGlobalEntities('BIO-1001', {
+    assets: sampleAssets,
+    breakdowns: tickets,
+    calibrations,
+  });
+  assert.equal(byAssetCode[0]?.entityType, 'asset');
+  assert.equal(byAssetCode[0]?.code, 'BIO-1001');
 
+  const byTicket = searchGlobalEntities('BD-2999', {
+    assets: sampleAssets,
+    breakdowns: tickets,
+    calibrations,
+  });
+  assert.equal(byTicket[0]?.entityType, 'breakdown');
+  assert.equal(byTicket[0]?.assetId, 'a2');
 
+  const byCert = searchGlobalEntities('CAL-20260801', {
+    assets: sampleAssets,
+    breakdowns: tickets,
+    calibrations,
+  });
+  assert.equal(byCert[0]?.entityType, 'calibration');
+  assert.equal(byCert[0]?.assetId, 'a1');
+});
 
+test('module filters support PM, breakdowns, calibrations, contracts, and activity logs', () => {
+  const pms: PreventiveMaintenance[] = [
+    {
+      id: 'pm-f1',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'IntelliVue MX800 Patient Monitor',
+      department: 'ICU',
+      frequency: 'Quarterly',
+      scheduledDate: '2026-11-10',
+      assignedEngineer: 'Rohan Nair',
+      status: 'Scheduled',
+      checklist: [],
+      remarks: 'Check SPO2 probe',
+    },
+    {
+      id: 'pm-f2',
+      assetId: 'a2',
+      assetCode: 'BIO-1002',
+      assetName: 'Evita V600 Ventilator',
+      department: 'ICU',
+      frequency: 'Annual',
+      scheduledDate: '2026-11-28',
+      completedDate: '2026-11-18',
+      assignedEngineer: 'Priya Menon',
+      status: 'Completed',
+      checklist: [],
+      remarks: 'O2 cell calibrated',
+    },
+  ];
 
+  assert.equal(filterPreventiveMaintenances(pms, 'priya', 'All', REF_DATE).length, 1);
+  assert.equal(filterPreventiveMaintenances(pms, '', 'Overdue', REF_DATE).length, 1);
 
+  const tickets: BreakdownTicket[] = [
+    {
+      id: 'bd-1',
+      ticketNumber: 'BD-101',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'Monitor',
+      department: 'ICU',
+      location: 'Bay 1',
+      reportedBy: 'Staff',
+      reportedDate: REF_DATE,
+      priority: 'High',
+      faultDescription: 'Screen flicker',
+      assignedEngineer: 'Rohan Nair',
+      diagnosis: '',
+      correctiveAction: '',
+      status: 'Open',
+      downtimeHours: 4,
+    },
+    {
+      id: 'bd-2',
+      ticketNumber: 'BD-102',
+      assetId: 'a2',
+      assetCode: 'BIO-1002',
+      assetName: 'Ventilator',
+      department: 'Emergency',
+      location: 'ER 2',
+      reportedBy: 'Staff',
+      reportedDate: REF_DATE,
+      priority: 'Medium',
+      faultDescription: 'Battery low',
+      assignedEngineer: 'Priya Menon',
+      diagnosis: '',
+      correctiveAction: '',
+      status: 'Resolved',
+      downtimeHours: 1,
+    },
+  ];
+  assert.equal(filterBreakdowns(tickets, 'flicker', 'Open', 'ICU').length, 1);
+  assert.equal(filterBreakdowns(tickets, '', 'All', 'Emergency').length, 1);
 
+  const cals: CalibrationRecord[] = [
+    {
+      id: 'c1',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'Monitor',
+      department: 'ICU',
+      calibrationDate: '2026-10-01',
+      dueDate: '2027-04-01',
+      performedBy: 'Rohan Nair',
+      standardUsed: 'Fluke 8',
+      result: 'Pass',
+      deviationNotes: '',
+      certificateId: 'CERT-1',
+      certificateFileName: 'c1.pdf',
+    },
+  ];
+  assert.equal(filterCalibrations(cals, sampleAssets, 'fluke', 'All', REF_DATE).length, 1);
+  assert.equal(filterCalibrations(cals, sampleAssets, 'missing', 'All', REF_DATE).length, 0);
+
+  const contracts: ServiceContract[] = [
+    {
+      id: 'ctr-1',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'Monitor',
+      department: 'ICU',
+      contractType: 'AMC',
+      vendor: 'Philips Healthcare',
+      contractNumber: 'AMC-555',
+      startDate: '2026-01-01',
+      endDate: '2026-12-05',
+      annualCost: 4200,
+      coverageDetails: 'Full PM',
+      contactPhone: '1800',
+    },
+  ];
+  assert.equal(filterContracts(contracts, 'philips', 'Expiring Soon', REF_DATE).length, 1);
+
+  const logs = [
+    createActivityLogEntry({
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      actor: { name: 'Rohan Nair', role: 'Biomedical Engineer' },
+      actionType: 'Status Changed',
+      summary: 'Status updated to Operational',
+    }),
+  ];
+  assert.equal(filterActivityLogs(logs, 'rohan', 'Status Changed').length, 1);
+  assert.equal(filterActivityLogs(logs, '', 'PM Completed').length, 0);
+});
+
+test('buildDatabaseBackupPayload & parseDatabaseBackupPayload support clean JSON backup round-trip and reject invalid payloads', () => {
+  const backup = buildDatabaseBackupPayload({
+    collections: {
+      assets: sampleAssets,
+      pms: [],
+      breakdowns: [],
+      calibrations: [],
+      contracts: [],
+      partOrders: [],
+      manufacturerCalls: [],
+      activityLogs: [],
+      users: [],
+    },
+    storageMode: 'Cloud Firestore',
+    exportedBy: 'Dr. Chris',
+    exportedAt: '2026-11-19T10:00:00.000Z',
+  });
+
+  assert.equal(backup.version, 1);
+  assert.equal(backup.counts.assets, 2);
+
+  const roundTrip = parseDatabaseBackupPayload(JSON.stringify(backup));
+  assert.equal(roundTrip.collections.assets.length, 2);
+  assert.equal(roundTrip.collections.assets[0].assetCode, 'BIO-1001');
+  assert.equal(roundTrip.storageMode, 'Cloud Firestore');
+
+  assert.throws(() => parseDatabaseBackupPayload('{broken'), /Invalid JSON file/);
+  assert.throws(() => parseDatabaseBackupPayload('{"foo":"bar"}'), /Unrecognized backup format/);
+});
+
+test('parseAssetsCsvImport imports valid equipment rows, auto-assigns codes, and skips duplicates cleanly', () => {
+  const csv = [
+    'assetCode,name,category,manufacturer,model,serialNumber,department,location,purchaseCost',
+    ',Mindray BeneVision N17,Patient Monitoring,Mindray,N17,SN-NEW-901,ICU,"ICU Bay 09, North",18500',
+    'BIO-1001,Duplicate Code Row,Patient Monitoring,Philips,MX,SN-NEW-902,ICU,Bed 1,5000',
+    ',Duplicate Serial Row,Patient Monitoring,Philips,MX,SN-1001,ICU,Bed 2,5000',
+    ',Missing Serial Row,Patient Monitoring,Philips,MX,,ICU,Bed 3,5000',
+  ].join('\n');
+
+  const result = parseAssetsCsvImport(csv, sampleAssets, 'Priya Menon', REF_DATE);
+  assert.equal(result.importedAssets.length, 1);
+  assert.equal(result.importedAssets[0].assetCode, 'BIO-1003');
+  assert.equal(result.importedAssets[0].location, 'ICU Bay 09, North');
+  assert.equal(result.importedAssets[0].assignedEngineer, 'Priya Menon');
+  assert.equal(result.importedAssets[0].expectedLifecycleYears, 6);
+  assert.equal(result.skippedRows.length, 3);
+});
+
+test('sortAssets sorts inventory cleanly by assetCode, warrantyEnd, and remainingValue', () => {
+  const byValueDesc = sortAssets(sampleAssets, 'remainingValue', 'desc', REF_DATE);
+  assert.equal(byValueDesc[0].id, 'a2'); // $85k > $20k
+
+  const byValueAsc = sortAssets(sampleAssets, 'remainingValue', 'asc', REF_DATE);
+  assert.equal(byValueAsc[0].id, 'a1');
+
+  const byWarrantyAsc = sortAssets(sampleAssets, 'warrantyEnd', 'asc', REF_DATE);
+  assert.equal(byWarrantyAsc[0].id, 'a2'); // 2026-12-01 < 2027-02-14
+});
+
+test('searchGlobalEntities finds contracts and spare part orders, and filterPartOrders/filterUsers filter cleanly', () => {
+  const contracts: ServiceContract[] = [
+    {
+      id: 'ctr-1',
+      assetId: 'a1',
+      assetCode: 'BIO-1001',
+      assetName: 'Monitor',
+      department: 'ICU',
+      contractType: 'CMC',
+      vendor: 'Philips Healthcare',
+      contractNumber: 'PH-CMC-900',
+      startDate: '2026-01-01',
+      endDate: '2027-01-01',
+      annualCost: 4800,
+      coverageDetails: 'Full PM',
+      contactPhone: '1800',
+    },
+  ];
+  const partOrders: PartOrder[] = [
+    {
+      id: 'po-1',
+      orderNumber: 'PO-3009',
+      assetId: 'a2',
+      assetCode: 'BIO-1002',
+      assetName: 'Evita V600',
+      manufacturer: 'Dräger',
+      department: 'ICU',
+      partName: 'O2 Flow Sensor',
+      partNumber: '8403735',
+      quantity: 2,
+      unitCost: 420,
+      orderedBy: 'Rohan Nair',
+      orderDate: '2026-11-17',
+      expectedDeliveryDate: '2026-11-24',
+      status: 'Shipped',
+    },
+  ];
+
+  const ctrHits = searchGlobalEntities('PH-CMC-900', {
+    assets: sampleAssets,
+    breakdowns: [],
+    calibrations: [],
+    contracts,
+    partOrders,
+  });
+  assert.equal(ctrHits.some((h) => h.entityType === 'contract' && h.code === 'PH-CMC-900'), true);
+
+  const poHits = searchGlobalEntities('8403735', {
+    assets: sampleAssets,
+    breakdowns: [],
+    calibrations: [],
+    contracts,
+    partOrders,
+  });
+  assert.equal(poHits.some((h) => h.entityType === 'partOrder' && h.code === 'PO-3009'), true);
+
+  assert.equal(filterPartOrders(partOrders, '8403735', 'All', 'Shipped').length, 1);
+  assert.equal(filterPartOrders(partOrders, 'missing', 'All', 'All').length, 0);
+
+  const staff: BioTrackUser[] = [
+    {
+      id: 'u1',
+      name: 'Rohan Nair',
+      email: 'rohan@hospital.org',
+      role: 'Biomedical Engineer',
+      department: 'Biomedical Engineering',
+      specialty: 'ICU Ventilators',
+      active: true,
+    },
+    {
+      id: 'u2',
+      name: 'Dr. Elena Rostova',
+      email: 'elena@hospital.org',
+      role: 'Administrator',
+      department: 'Clinical Administration',
+      specialty: 'Governance',
+      active: true,
+    },
+  ];
+  assert.equal(filterUsers(staff, 'ventilators', 'Biomedical Engineer').length, 1);
+  assert.equal(filterUsers(staff, 'ventilators', 'Administrator').length, 0);
+});

@@ -2,6 +2,9 @@ import type {
   ActivityActionType,
   ActivityLogEntry,
   Asset,
+  AssetSortField,
+  BioTrackBackupCollections,
+  BioTrackDatabaseBackup,
   BioTrackUser,
   BreakdownTicket,
   CalendarGridDay,
@@ -9,6 +12,7 @@ import type {
   ComplianceAlert,
   ComprehensiveReportSegmentKey,
   ComprehensiveReportSegmentSelection,
+  CsvAssetImportResult,
   DashboardMetrics,
   DepartmentPerformance,
   EngineerCapacitySummary,
@@ -17,16 +21,21 @@ import type {
   FloorPlanDensityTier,
   FloorPlanDepartmentZone,
   FloorPlanLocationNode,
+  GlobalSearchHit,
   MaintenanceCalendarEvent,
   MaintenanceCalendarMonthSummary,
+  ManufacturerCallLog,
   MonthlyMaintenanceTrend,
   OperationalStatus,
   PartOrder,
+  PartOrderStatus,
   Permission,
   PMFrequency,
   PMStatus,
   PreventiveMaintenance,
+  RiskClass,
   ServiceContract,
+  SortDirection,
   UserRole,
 } from '../types/biotrack';
 
@@ -1752,10 +1761,676 @@ export function computeFloorPlanDepartments(
   });
 }
 
+// -----------------------------------------------------------------------------
+// Global Search, Module Filters, Backup Serialization & Bulk CSV Asset Import
+// -----------------------------------------------------------------------------
 
+export function searchGlobalEntities(
+  rawQuery: string,
+  data: {
+    assets: Asset[];
+    breakdowns: BreakdownTicket[];
+    calibrations: CalibrationRecord[];
+    contracts?: ServiceContract[];
+    partOrders?: PartOrder[];
+  },
+): GlobalSearchHit[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) {
+    return data.assets.slice(0, 8).map((a) => ({
+      id: `asset:${a.id}`,
+      entityType: 'asset',
+      assetId: a.id,
+      code: a.assetCode,
+      title: a.name,
+      subtitle: `${a.manufacturer} ${a.model} · S/N ${a.serialNumber}`,
+      badgeText: a.status,
+      department: `${a.department} · ${a.location}`,
+    }));
+  }
 
+  const hits: Array<{ score: number; hit: GlobalSearchHit }> = [];
 
+  for (const a of data.assets) {
+    const code = a.assetCode.toLowerCase();
+    const serial = a.serialNumber.toLowerCase();
+    const haystack = [
+      a.assetCode,
+      a.name,
+      a.manufacturer,
+      a.model,
+      a.serialNumber,
+      a.department,
+      a.location,
+      a.assignedEngineer,
+    ]
+      .join(' ')
+      .toLowerCase();
 
+    if (!haystack.includes(q)) continue;
+    const score = code === q || serial === q ? 100 : code.startsWith(q) ? 80 : 60;
+    hits.push({
+      score,
+      hit: {
+        id: `asset:${a.id}`,
+        entityType: 'asset',
+        assetId: a.id,
+        code: a.assetCode,
+        title: a.name,
+        subtitle: `${a.manufacturer} ${a.model} · S/N ${a.serialNumber}`,
+        badgeText: a.status,
+        department: `${a.department} · ${a.location}`,
+      },
+    });
+  }
 
+  for (const b of data.breakdowns) {
+    const tnum = b.ticketNumber.toLowerCase();
+    const haystack = [
+      b.ticketNumber,
+      b.assetCode,
+      b.assetName,
+      b.faultDescription,
+      b.assignedEngineer,
+      b.department,
+    ]
+      .join(' ')
+      .toLowerCase();
 
+    if (!haystack.includes(q)) continue;
+    const score = tnum === q ? 95 : tnum.startsWith(q) ? 70 : 45;
+    hits.push({
+      score,
+      hit: {
+        id: `bd:${b.id}`,
+        entityType: 'breakdown',
+        assetId: b.assetId,
+        code: b.ticketNumber,
+        title: `${b.assetCode} — ${b.assetName}`,
+        subtitle: b.faultDescription,
+        badgeText: `${b.priority} · ${b.status}`,
+        department: `${b.department} · ${b.assignedEngineer}`,
+      },
+    });
+  }
 
+  for (const c of data.calibrations) {
+    const cid = c.certificateId.toLowerCase();
+    const haystack = [
+      c.certificateId,
+      c.assetCode,
+      c.assetName,
+      c.standardUsed,
+      c.performedBy,
+      c.department,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    if (!haystack.includes(q)) continue;
+    const score = cid === q ? 90 : cid.startsWith(q) ? 65 : 40;
+    hits.push({
+      score,
+      hit: {
+        id: `cal:${c.id}`,
+        entityType: 'calibration',
+        assetId: c.assetId,
+        code: c.certificateId,
+        title: `${c.assetCode} — ${c.assetName}`,
+        subtitle: `${c.standardUsed} (${c.calibrationDate})`,
+        badgeText: `Cal: ${c.result}`,
+        department: `${c.department} · ${c.performedBy}`,
+      },
+    });
+  }
+
+  for (const ctr of data.contracts ?? []) {
+    const cnum = ctr.contractNumber.toLowerCase();
+    const haystack = [
+      ctr.contractNumber,
+      ctr.contractType,
+      ctr.vendor,
+      ctr.assetCode,
+      ctr.assetName,
+      ctr.department,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    if (!haystack.includes(q)) continue;
+    const score = cnum === q ? 88 : cnum.startsWith(q) ? 63 : 38;
+    hits.push({
+      score,
+      hit: {
+        id: `ctr:${ctr.id}`,
+        entityType: 'contract',
+        assetId: ctr.assetId,
+        code: ctr.contractNumber,
+        title: `${ctr.assetCode} — ${ctr.contractType}`,
+        subtitle: `${ctr.vendor} · Ends ${ctr.endDate}`,
+        badgeText: ctr.annualCost > 0 ? `$${ctr.annualCost.toLocaleString()}/yr` : 'Warranty',
+        department: `${ctr.department} · ${ctr.assetName}`,
+      },
+    });
+  }
+
+  for (const po of data.partOrders ?? []) {
+    const onum = po.orderNumber.toLowerCase();
+    const pnum = po.partNumber.toLowerCase();
+    const haystack = [
+      po.orderNumber,
+      po.partNumber,
+      po.partName,
+      po.manufacturer,
+      po.assetCode,
+      po.assetName,
+      po.orderedBy,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    if (!haystack.includes(q)) continue;
+    const score = onum === q || pnum === q ? 86 : onum.startsWith(q) ? 61 : 36;
+    hits.push({
+      score,
+      hit: {
+        id: `po:${po.id}`,
+        entityType: 'partOrder',
+        assetId: po.assetId,
+        code: po.orderNumber,
+        title: `${po.partName} (P/N ${po.partNumber})`,
+        subtitle: `${po.assetCode} · ${po.manufacturer} · Qty ${po.quantity}`,
+        badgeText: po.status,
+        department: `${po.department} · Ordered by ${po.orderedBy}`,
+      },
+    });
+  }
+
+  return hits
+    .sort((a, b) => b.score - a.score || a.hit.code.localeCompare(b.hit.code))
+    .slice(0, 20)
+    .map((entry) => entry.hit);
+}
+
+export function filterPreventiveMaintenances(
+  pms: PreventiveMaintenance[],
+  query: string,
+  tab: 'All' | 'Upcoming' | 'Overdue' | 'Completed',
+  referenceDate: string,
+): Array<PreventiveMaintenance & { effectiveStatus: PMStatus }> {
+  const q = query.trim().toLowerCase();
+  return pms
+    .map((pm) => ({
+      ...pm,
+      effectiveStatus: derivePMStatus(pm, referenceDate),
+    }))
+    .filter((pm) => {
+      if (tab === 'Overdue' && pm.effectiveStatus !== 'Overdue') return false;
+      if (tab === 'Completed' && pm.effectiveStatus !== 'Completed') return false;
+      if (
+        tab === 'Upcoming' &&
+        pm.effectiveStatus !== 'Scheduled' &&
+        pm.effectiveStatus !== 'In Progress'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        pm.assetCode.toLowerCase().includes(q) ||
+        pm.assetName.toLowerCase().includes(q) ||
+        pm.department.toLowerCase().includes(q) ||
+        pm.assignedEngineer.toLowerCase().includes(q) ||
+        pm.frequency.toLowerCase().includes(q) ||
+        pm.remarks.toLowerCase().includes(q)
+      );
+    });
+}
+
+export function filterBreakdowns(
+  breakdowns: BreakdownTicket[],
+  query: string,
+  statusFilter: 'All' | BreakdownTicket['status'],
+  departmentFilter = 'All',
+): BreakdownTicket[] {
+  const q = query.trim().toLowerCase();
+  return breakdowns.filter((b) => {
+    if (statusFilter !== 'All' && b.status !== statusFilter) return false;
+    if (departmentFilter !== 'All' && b.department !== departmentFilter) return false;
+    if (!q) return true;
+    return (
+      b.ticketNumber.toLowerCase().includes(q) ||
+      b.assetCode.toLowerCase().includes(q) ||
+      b.assetName.toLowerCase().includes(q) ||
+      b.department.toLowerCase().includes(q) ||
+      b.location.toLowerCase().includes(q) ||
+      b.assignedEngineer.toLowerCase().includes(q) ||
+      b.faultDescription.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function filterCalibrations(
+  calibrations: CalibrationRecord[],
+  assets: Asset[],
+  query: string,
+  tab: 'All' | 'Overdue' | 'Due Soon' | 'Compliant',
+  referenceDate: string,
+): CalibrationRecord[] {
+  const q = query.trim().toLowerCase();
+  const assetStatusMap = new Map(
+    assets.map((a) => [a.id, deriveCalibrationStatus(a.nextCalibrationDate, referenceDate)]),
+  );
+
+  return calibrations.filter((c) => {
+    if (tab !== 'All') {
+      const st = assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, referenceDate);
+      if (st.status !== tab) return false;
+    }
+    if (!q) return true;
+    return (
+      c.certificateId.toLowerCase().includes(q) ||
+      c.assetCode.toLowerCase().includes(q) ||
+      c.assetName.toLowerCase().includes(q) ||
+      c.department.toLowerCase().includes(q) ||
+      c.performedBy.toLowerCase().includes(q) ||
+      c.standardUsed.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function filterContracts(
+  contracts: ServiceContract[],
+  query: string,
+  tab: 'All' | 'Expiring Soon' | 'Expired' | 'Active',
+  referenceDate: string,
+): Array<ServiceContract & { derived: { status: 'Active' | 'Expiring Soon' | 'Expired'; daysRemaining: number } }> {
+  const q = query.trim().toLowerCase();
+  return contracts
+    .map((c) => ({
+      ...c,
+      derived: deriveContractStatus(c, referenceDate),
+    }))
+    .filter((c) => {
+      if (tab !== 'All' && c.derived.status !== tab) return false;
+      if (!q) return true;
+      return (
+        c.contractNumber.toLowerCase().includes(q) ||
+        c.assetCode.toLowerCase().includes(q) ||
+        c.assetName.toLowerCase().includes(q) ||
+        c.vendor.toLowerCase().includes(q) ||
+        c.contractType.toLowerCase().includes(q) ||
+        c.department.toLowerCase().includes(q)
+      );
+    });
+}
+
+export function filterActivityLogs(
+  logs: ActivityLogEntry[],
+  query: string,
+  actionFilter: 'All' | ActivityActionType,
+): ActivityLogEntry[] {
+  const q = query.trim().toLowerCase();
+  return logs.filter((entry) => {
+    if (actionFilter !== 'All' && entry.actionType !== actionFilter) return false;
+    if (!q) return true;
+    return (
+      entry.assetCode.toLowerCase().includes(q) ||
+      entry.actorName.toLowerCase().includes(q) ||
+      entry.actionType.toLowerCase().includes(q) ||
+      entry.summary.toLowerCase().includes(q) ||
+      (entry.details ?? '').toLowerCase().includes(q)
+    );
+  });
+}
+
+export function buildDatabaseBackupPayload(params: {
+  collections: BioTrackBackupCollections;
+  storageMode: 'Cloud Firestore' | 'Local Browser Storage';
+  exportedBy: string;
+  exportedAt?: string;
+}): BioTrackDatabaseBackup {
+  const { collections, storageMode, exportedBy } = params;
+  const exportedAt = params.exportedAt ?? new Date().toISOString();
+  return {
+    version: 1,
+    app: 'BioTrack',
+    orgId: 'biotrack-main',
+    exportedAt,
+    storageMode,
+    exportedBy,
+    counts: {
+      assets: collections.assets.length,
+      pms: collections.pms.length,
+      breakdowns: collections.breakdowns.length,
+      calibrations: collections.calibrations.length,
+      contracts: collections.contracts.length,
+      partOrders: collections.partOrders.length,
+      manufacturerCalls: collections.manufacturerCalls.length,
+      activityLogs: collections.activityLogs.length,
+      users: collections.users.length,
+    },
+    collections,
+  };
+}
+
+export function parseDatabaseBackupPayload(rawJson: string): BioTrackDatabaseBackup {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Invalid JSON file. Please select a valid BioTrack JSON backup.');
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Backup file is empty or malformed.');
+  }
+
+  const candidate = parsed as Partial<BioTrackDatabaseBackup>;
+  if (candidate.app !== 'BioTrack' || candidate.version !== 1 || !candidate.collections) {
+    throw new Error('Unrecognized backup format. Expected a BioTrack v1 JSON database export.');
+  }
+
+  const cols = candidate.collections as Partial<BioTrackBackupCollections>;
+  if (!Array.isArray(cols.assets)) {
+    throw new Error('Backup collections are missing the equipment assets array.');
+  }
+
+  const normalizedCollections: BioTrackBackupCollections = {
+    assets: cols.assets,
+    pms: Array.isArray(cols.pms) ? cols.pms : [],
+    breakdowns: Array.isArray(cols.breakdowns) ? cols.breakdowns : [],
+    calibrations: Array.isArray(cols.calibrations) ? cols.calibrations : [],
+    contracts: Array.isArray(cols.contracts) ? cols.contracts : [],
+    partOrders: Array.isArray(cols.partOrders) ? cols.partOrders : [],
+    manufacturerCalls: Array.isArray(cols.manufacturerCalls) ? cols.manufacturerCalls : [],
+    activityLogs: Array.isArray(cols.activityLogs) ? cols.activityLogs : [],
+    users: Array.isArray(cols.users) ? cols.users : [],
+  };
+
+  return buildDatabaseBackupPayload({
+    collections: normalizedCollections,
+    storageMode: candidate.storageMode === 'Cloud Firestore' ? 'Cloud Firestore' : 'Local Browser Storage',
+    exportedBy: typeof candidate.exportedBy === 'string' && candidate.exportedBy.trim() ? candidate.exportedBy : 'Imported Backup',
+    exportedAt: typeof candidate.exportedAt === 'string' ? candidate.exportedAt : new Date().toISOString(),
+  });
+}
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const VALID_CSV_STATUSES: OperationalStatus[] = [
+  'Operational',
+  'Under Repair',
+  'Under Maintenance',
+  'Calibration Due',
+  'Out of Service',
+];
+
+const VALID_CSV_RISKS: RiskClass[] = ['High', 'Medium', 'Low'];
+
+export function parseAssetsCsvImport(
+  csvText: string,
+  existingAssets: Asset[],
+  defaultEngineer: string,
+  referenceDate: string,
+): CsvAssetImportResult {
+  const rawLines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (rawLines.length < 2) {
+    return {
+      importedAssets: [],
+      skippedRows: [{ rowNumber: 1, reason: 'CSV file must include a header row and at least one equipment row.' }],
+    };
+  }
+
+  const headers = splitCsvLine(rawLines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const colIndex = (aliases: string[]): number =>
+    headers.findIndex((h) => aliases.includes(h));
+
+  const idxName = colIndex(['name', 'equipmentname', 'equipment']);
+  const idxCode = colIndex(['assetcode', 'assetid', 'code']);
+  const idxCategory = colIndex(['category']);
+  const idxManufacturer = colIndex(['manufacturer', 'oem']);
+  const idxModel = colIndex(['model']);
+  const idxSerial = colIndex(['serialnumber', 'serial', 'sn']);
+  const idxDept = colIndex(['department', 'dept']);
+  const idxLoc = colIndex(['location', 'room', 'bay']);
+  const idxEng = colIndex(['assignedengineer', 'engineer']);
+  const idxPurchaseDate = colIndex(['purchasedate', 'purchased']);
+  const idxCost = colIndex(['purchasecost', 'cost', 'value']);
+  const idxLifecycle = colIndex(['expectedlifecycleyears', 'lifecycle', 'lifecycleyears']);
+  const idxWarranty = colIndex(['warrantyend', 'warrantyexpiry', 'warranty']);
+  const idxStatus = colIndex(['status', 'operationalstatus']);
+  const idxRisk = colIndex(['riskclass', 'risk']);
+  const idxCertName = colIndex(['safetycertificationname', 'safetycert', 'certification']);
+  const idxCertExp = colIndex(['safetycertificationexpiry', 'certexpiry']);
+  const idxNotes = colIndex(['notes', 'remarks']);
+
+  if (idxName === -1 || idxSerial === -1) {
+    return {
+      importedAssets: [],
+      skippedRows: [
+        {
+          rowNumber: 1,
+          reason: 'CSV header must include at least "name" (or Equipment Name) and "serialNumber" columns.',
+        },
+      ],
+    };
+  }
+
+  const usedCodes = new Set(existingAssets.map((a) => a.assetCode.trim().toLowerCase()));
+  const usedSerials = new Set(existingAssets.map((a) => a.serialNumber.trim().toLowerCase()));
+  const workingAssets = [...existingAssets];
+  const importedAssets: Asset[] = [];
+  const skippedRows: Array<{ rowNumber: number; reason: string }> = [];
+  const baseTs = Date.now();
+
+  for (let i = 1; i < rawLines.length; i += 1) {
+    const rowNum = i + 1;
+    const cells = splitCsvLine(rawLines[i]);
+    const get = (idx: number) => (idx >= 0 && idx < cells.length ? cells[idx].trim() : '');
+
+    const name = get(idxName);
+    const serialNumber = get(idxSerial);
+    if (!name || !serialNumber) {
+      skippedRows.push({
+        rowNumber: rowNum,
+        reason: 'Missing required Equipment Name or Serial Number.',
+      });
+      continue;
+    }
+
+    if (usedSerials.has(serialNumber.toLowerCase())) {
+      skippedRows.push({
+        rowNumber: rowNum,
+        reason: `Serial Number "${serialNumber}" already exists in inventory.`,
+      });
+      continue;
+    }
+
+    const rawCode = get(idxCode);
+    const assetCode = rawCode || generateNextAssetCode(workingAssets);
+    if (usedCodes.has(assetCode.toLowerCase())) {
+      skippedRows.push({
+        rowNumber: rowNum,
+        reason: `Asset ID "${assetCode}" already exists in inventory.`,
+      });
+      continue;
+    }
+
+    const category = get(idxCategory) || 'Monitoring & Diagnostics';
+    const rawPurchaseDate = get(idxPurchaseDate);
+    const purchaseDate = /^\d{4}-\d{2}-\d{2}$/.test(rawPurchaseDate)
+      ? rawPurchaseDate
+      : referenceDate;
+    const rawCost = Number(get(idxCost).replace(/[$,]/g, ''));
+    const purchaseCost = Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 12000;
+    const rawLife = Math.round(Number(get(idxLifecycle)));
+    const expectedLifecycleYears =
+      Number.isFinite(rawLife) && rawLife >= 1 && rawLife <= 30
+        ? rawLife
+        : defaultLifecycleYearsForCategory(category);
+    const rawWarranty = get(idxWarranty);
+    const warrantyEnd = /^\d{4}-\d{2}-\d{2}$/.test(rawWarranty)
+      ? rawWarranty
+      : addMonthsISO(purchaseDate, 24);
+
+    const rawStatus = get(idxStatus) as OperationalStatus;
+    const status = VALID_CSV_STATUSES.includes(rawStatus) ? rawStatus : 'Operational';
+    const rawRisk = get(idxRisk) as RiskClass;
+    const riskClass = VALID_CSV_RISKS.includes(rawRisk) ? rawRisk : 'Medium';
+
+    const safetyCertificationName =
+      get(idxCertName) || defaultSafetyCertificationForCategory(category);
+    const rawCertExp = get(idxCertExp);
+    const safetyCertificationExpiry = /^\d{4}-\d{2}-\d{2}$/.test(rawCertExp)
+      ? rawCertExp
+      : addMonthsISO(referenceDate, 12);
+
+    const newAsset: Asset = {
+      id: `asset-imp-${baseTs}-${i}`,
+      assetCode,
+      name,
+      category,
+      manufacturer: get(idxManufacturer) || 'Generic OEM',
+      model: get(idxModel) || 'Clinical Series',
+      serialNumber,
+      department: get(idxDept) || 'ICU',
+      location: get(idxLoc) || 'Main Wing Bay 1',
+      assignedEngineer: get(idxEng) || defaultEngineer || 'Rohan Nair',
+      purchaseDate,
+      purchaseCost,
+      expectedLifecycleYears,
+      warrantyEnd,
+      status,
+      riskClass,
+      lastPmDate: purchaseDate,
+      nextPmDate: addMonthsISO(purchaseDate, 3),
+      nextCalibrationDate: addMonthsISO(purchaseDate, 6),
+      safetyCertificationName,
+      safetyCertificationExpiry,
+      notes: get(idxNotes),
+    };
+
+    usedCodes.add(assetCode.toLowerCase());
+    usedSerials.add(serialNumber.toLowerCase());
+    workingAssets.push(newAsset);
+    importedAssets.push(newAsset);
+  }
+
+  return { importedAssets, skippedRows };
+}
+
+export function sortAssets(
+  assets: Asset[],
+  sortBy: AssetSortField,
+  direction: SortDirection,
+  referenceDate: string,
+): Asset[] {
+  const dir = direction === 'asc' ? 1 : -1;
+  return [...assets].sort((a, b) => {
+    let cmp = 0;
+    switch (sortBy) {
+      case 'assetCode':
+        cmp = a.assetCode.localeCompare(b.assetCode, undefined, { numeric: true });
+        break;
+      case 'name':
+        cmp = a.name.localeCompare(b.name);
+        break;
+      case 'department':
+        cmp = a.department.localeCompare(b.department) || a.location.localeCompare(b.location);
+        break;
+      case 'remainingValue': {
+        const va = calculateEquipmentDepreciation({
+          purchaseCost: a.purchaseCost,
+          purchaseDate: a.purchaseDate,
+          expectedLifecycleYears: resolveAssetLifecycleYears(a),
+          referenceDate,
+        }).remainingValue;
+        const vb = calculateEquipmentDepreciation({
+          purchaseCost: b.purchaseCost,
+          purchaseDate: b.purchaseDate,
+          expectedLifecycleYears: resolveAssetLifecycleYears(b),
+          referenceDate,
+        }).remainingValue;
+        cmp = va - vb;
+        break;
+      }
+      case 'warrantyEnd':
+        cmp = a.warrantyEnd.localeCompare(b.warrantyEnd);
+        break;
+      case 'status':
+        cmp = a.status.localeCompare(b.status);
+        break;
+    }
+    return cmp * dir || a.assetCode.localeCompare(b.assetCode, undefined, { numeric: true });
+  });
+}
+
+export function filterPartOrders(
+  orders: PartOrder[],
+  query: string,
+  engineerFilter: string,
+  statusFilter: 'All' | PartOrderStatus,
+): PartOrder[] {
+  const q = query.trim().toLowerCase();
+  return orders.filter((order) => {
+    if (engineerFilter !== 'All' && order.orderedBy !== engineerFilter) return false;
+    if (statusFilter !== 'All' && order.status !== statusFilter) return false;
+    if (!q) return true;
+    return (
+      order.orderNumber.toLowerCase().includes(q) ||
+      order.partName.toLowerCase().includes(q) ||
+      order.partNumber.toLowerCase().includes(q) ||
+      order.assetCode.toLowerCase().includes(q) ||
+      order.assetName.toLowerCase().includes(q) ||
+      order.manufacturer.toLowerCase().includes(q) ||
+      order.orderedBy.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function filterUsers(
+  users: BioTrackUser[],
+  query: string,
+  roleFilter: 'All' | UserRole,
+): BioTrackUser[] {
+  const q = query.trim().toLowerCase();
+  return users.filter((u) => {
+    if (roleFilter !== 'All' && u.role !== roleFilter) return false;
+    if (!q) return true;
+    return (
+      u.name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.department.toLowerCase().includes(q) ||
+      u.specialty.toLowerCase().includes(q)
+    );
+  });
+}

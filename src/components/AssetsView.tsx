@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  ArrowUpDown,
   CalendarClock,
+  Download,
   Eye,
   FileDown,
   Pencil,
@@ -15,6 +17,7 @@ import { DEPARTMENTS, EQUIPMENT_CATEGORIES, TODAY_ISO } from '../data/mockData';
 import type {
   ActivityLogEntry,
   Asset,
+  AssetSortField,
   BioTrackUser,
   BreakdownTicket,
   CalibrationRecord,
@@ -22,6 +25,7 @@ import type {
   PreventiveMaintenance,
   RiskClass,
   ServiceContract,
+  SortDirection,
   UserRole,
 } from '../types/biotrack';
 import {
@@ -34,8 +38,9 @@ import {
   generateNextAssetCode,
   hasPermission,
   resolveAssetLifecycleYears,
+  sortAssets,
 } from '../utils/biotrackLogic';
-import { exportMachineWorkReportExcel } from '../utils/exporters';
+import { exportMachineWorkReportExcel, exportToCsv } from '../utils/exporters';
 import { OperationalStatusLabel } from './StatusText';
 
 interface AssetsViewProps {
@@ -50,6 +55,7 @@ interface AssetsViewProps {
   onAddAsset: (asset: Asset) => void;
   onUpdateAsset: (asset: Asset) => void;
   onAssignEngineer: (assetId: string, engineerName: string) => void;
+  onBulkAssignEngineer?: (assetIds: string[], engineerName: string) => void;
   onDeleteAsset: (assetId: string) => void;
   onSelectAsset: (assetId: string) => void;
   onOpenQR: (asset: Asset) => void;
@@ -76,6 +82,7 @@ export function AssetsView({
   onAddAsset,
   onUpdateAsset,
   onAssignEngineer,
+  onBulkAssignEngineer,
   onDeleteAsset,
   onSelectAsset,
   onOpenQR,
@@ -85,6 +92,9 @@ export function AssetsView({
   const [statusFilter, setStatusFilter] = useState<'All' | OperationalStatus>('All');
   const [engineerFilter, setEngineerFilter] = useState('All');
   const [attentionOnly, setAttentionOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<AssetSortField>('assetCode');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [formError, setFormError] = useState('');
@@ -96,6 +106,9 @@ export function AssetsView({
     (u) => u.active && u.role === 'Biomedical Engineer',
   );
   const assignableEngineers = biomedicalEngineers.length > 0 ? biomedicalEngineers : engineers;
+  const [bulkEngineer, setBulkEngineer] = useState(
+    assignableEngineers[0]?.name ?? 'Rohan Nair',
+  );
 
   const [assetCode, setAssetCode] = useState('');
   const [name, setName] = useState('');
@@ -143,9 +156,76 @@ export function AssetsView({
   const attentionCount = baseFiltered.filter(
     (asset) => indicatorByAssetId.get(asset.id)?.needsAttention,
   ).length;
-  const filtered = attentionOnly
+  const preSorted = attentionOnly
     ? baseFiltered.filter((asset) => indicatorByAssetId.get(asset.id)?.needsAttention)
     : baseFiltered;
+  const filtered = sortAssets(preSorted, sortBy, sortDir, TODAY_ISO);
+
+  const visibleIds = filtered.map((a) => a.id);
+  const selectedVisibleCount = visibleIds.filter((id) => selectedIds.has(id)).length;
+  const allVisibleSelected = filtered.length > 0 && selectedVisibleCount === filtered.length;
+
+  const toggleSort = (field: AssetSortField) => {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir(field === 'remainingValue' ? 'desc' : 'asc');
+    }
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleApplyBulkEngineer = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || !bulkEngineer) return;
+    if (onBulkAssignEngineer) {
+      onBulkAssignEngineer(ids, bulkEngineer);
+    } else {
+      for (const id of ids) {
+        onAssignEngineer(id, bulkEngineer);
+      }
+    }
+    setSelectedIds(new Set());
+  };
+
+  const handleExportSelectedCsv = () => {
+    const chosen = filtered.filter((a) => selectedIds.has(a.id));
+    if (chosen.length === 0) return;
+    exportToCsv(
+      chosen,
+      [
+        { header: 'Asset ID', accessor: (r) => r.assetCode },
+        { header: 'Equipment Name', accessor: (r) => r.name },
+        { header: 'Serial Number', accessor: (r) => r.serialNumber },
+        { header: 'Department', accessor: (r) => r.department },
+        { header: 'Location', accessor: (r) => r.location },
+        { header: 'Assigned Engineer', accessor: (r) => r.assignedEngineer },
+        { header: 'Warranty End', accessor: (r) => r.warrantyEnd },
+        { header: 'Status', accessor: (r) => r.status },
+      ],
+      `BioTrack_Selected_Assets_${TODAY_ISO}`,
+    );
+  };
 
   const openAddModal = () => {
     setEditingAsset(null);
@@ -410,17 +490,133 @@ export function AssetsView({
             {attentionOnly ? `Showing flagged (${attentionCount})` : `Filter flagged only (${attentionCount})`}
           </button>
         </div>
+
+        {selectedIds.size > 0 && (
+          <div className="px-4 py-2.5 border-b border-teal-200 bg-teal-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-mono font-semibold text-teal-900">
+                {selectedIds.size} equipment selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-slate-600 hover:text-slate-900 underline"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canAssignEngineer && (
+                <>
+                  <select
+                    value={bulkEngineer}
+                    onChange={(e) => setBulkEngineer(e.target.value)}
+                    aria-label="Bulk assign biomedical engineer"
+                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white text-slate-800 focus:border-teal-700 focus:outline-none"
+                  >
+                    {assignableEngineers.map((eng) => (
+                      <option key={eng.id} value={eng.name}>
+                        {eng.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleApplyBulkEngineer}
+                    className="px-3 py-1 text-xs font-medium text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap"
+                  >
+                    Assign Engineer
+                  </button>
+                </>
+              )}
+              {canExport && (
+                <button
+                  type="button"
+                  onClick={handleExportSelectedCsv}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  Export Selected CSV
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                <th className="py-2.5 px-2.5 whitespace-nowrap">Asset &amp; Serial</th>
-                <th className="py-2.5 px-2.5">Equipment &amp; Model</th>
-                <th className="py-2.5 px-2.5">Department &amp; Location</th>
+                <th className="py-2.5 pl-3 pr-1 w-8">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label="Select all visible equipment"
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700"
+                  />
+                </th>
+                <th className="py-2.5 px-2.5 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('assetCode')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium"
+                  >
+                    Asset &amp; Serial
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
+                <th className="py-2.5 px-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('name')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium"
+                  >
+                    Equipment &amp; Model
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
+                <th className="py-2.5 px-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('department')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium"
+                  >
+                    Department &amp; Location
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
                 <th className="py-2.5 px-2.5 whitespace-nowrap">Assigned Engineer</th>
-                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Remaining Value</th>
-                <th className="py-2.5 px-2.5 whitespace-nowrap">Warranty End</th>
-                <th className="py-2.5 px-2.5 whitespace-nowrap">Status</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('remainingValue')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium ml-auto"
+                  >
+                    Remaining Value
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
+                <th className="py-2.5 px-2.5 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('warrantyEnd')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium"
+                  >
+                    Warranty End
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
+                <th className="py-2.5 px-2.5 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('status')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 font-medium"
+                  >
+                    Status
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
                 <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
@@ -435,8 +631,10 @@ export function AssetsView({
                 const indicators =
                   indicatorByAssetId.get(asset.id) ??
                   deriveAssetInventoryIndicators(asset, pms, TODAY_ISO);
-                const rowHighlightClass =
-                  indicators.pmState === 'Overdue'
+                const isSelected = selectedIds.has(asset.id);
+                const rowHighlightClass = isSelected
+                  ? 'bg-teal-50/50 hover:bg-teal-50/80'
+                  : indicators.pmState === 'Overdue'
                     ? 'bg-red-50/35 hover:bg-red-50/70'
                     : indicators.needsAttention
                       ? 'bg-amber-50/45 hover:bg-amber-50/80'
@@ -447,6 +645,15 @@ export function AssetsView({
                   data-attention={indicators.needsAttention ? 'true' : 'false'}
                   className={rowHighlightClass}
                 >
+                  <td className="py-2.5 pl-3 pr-1 align-top">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectRow(asset.id)}
+                      aria-label={`Select ${asset.assetCode}`}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700 mt-1"
+                    />
+                  </td>
                   <td className="py-2.5 px-2.5 whitespace-nowrap">
                     <div className="font-mono text-xs font-semibold text-teal-800">
                       {asset.assetCode}
@@ -611,7 +818,7 @@ export function AssetsView({
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-12 px-4 text-center text-sm text-slate-500">
+                  <td colSpan={9} className="py-12 px-4 text-center text-sm text-slate-500">
                     No equipment matches your current search and filter criteria.
                   </td>
                 </tr>

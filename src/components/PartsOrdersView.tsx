@@ -4,8 +4,11 @@ import {
   Building2,
   CheckCircle2,
   Package,
+  Pencil,
   PhoneCall,
   Plus,
+  Search,
+  Trash2,
   Truck,
   UserCheck,
   X,
@@ -23,6 +26,7 @@ import type {
 import {
   addMonthsISO,
   aggregateOrdersByEngineer,
+  filterPartOrders,
   generateNextOrderNumber,
   getMachineComplaintStats,
   hasPermission,
@@ -38,7 +42,10 @@ interface PartsOrdersViewProps {
   userRole: UserRole;
   onOrderPart: (order: PartOrder) => void;
   onUpdatePartOrderStatus: (orderId: string, status: PartOrderStatus) => void;
+  onDeletePartOrder?: (orderId: string) => void;
   onLogManufacturerCall: (call: ManufacturerCallLog) => void;
+  onUpdateManufacturerCall?: (call: ManufacturerCallLog) => void;
+  onDeleteManufacturerCall?: (callId: string) => void;
   onSelectAsset: (assetId: string) => void;
 }
 
@@ -59,9 +66,13 @@ export function PartsOrdersView({
   userRole,
   onOrderPart,
   onUpdatePartOrderStatus,
+  onDeletePartOrder,
   onLogManufacturerCall,
+  onUpdateManufacturerCall,
+  onDeleteManufacturerCall,
   onSelectAsset,
 }: PartsOrdersViewProps) {
+  const [query, setQuery] = useState('');
   const [engineerFilter, setEngineerFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | PartOrderStatus>('All');
 
@@ -77,13 +88,16 @@ export function PartsOrdersView({
   );
   const [orderNotes, setOrderNotes] = useState('');
 
-  // Manufacturer Call Modal
+  // Manufacturer Call Modal (Log / Edit)
   const [callAssetId, setCallAssetId] = useState<string | null>(null);
+  const [editingCall, setEditingCall] = useState<ManufacturerCallLog | null>(null);
   const [callReason, setCallReason] = useState('');
   const [oemReferenceId, setOemReferenceId] = useState('');
   const [outcomeNotes, setOutcomeNotes] = useState('');
 
   const canOrderParts = hasPermission(userRole, 'order_parts');
+  const canDelete = hasPermission(userRole, 'delete_assets');
+  const isAdmin = userRole === 'Administrator';
 
   const engineerSummaries = aggregateOrdersByEngineer(partOrders, users);
   const complaintStats = getMachineComplaintStats(assets, breakdowns);
@@ -99,11 +113,7 @@ export function PartsOrdersView({
     ? getManufacturerSupport(callModalAsset.manufacturer)
     : null;
 
-  const filteredOrders = partOrders.filter((order) => {
-    if (engineerFilter !== 'All' && order.orderedBy !== engineerFilter) return false;
-    if (statusFilter !== 'All' && order.status !== statusFilter) return false;
-    return true;
-  });
+  const filteredOrders = filterPartOrders(partOrders, query, engineerFilter, statusFilter);
 
   const totalOrdersCount = partOrders.length;
   const pendingDeliveryCount = partOrders.filter(
@@ -158,6 +168,7 @@ export function PartsOrdersView({
   };
 
   const openCallModal = (assetId: string, defaultReason?: string) => {
+    setEditingCall(null);
     setCallAssetId(assetId);
     setCallReason(
       defaultReason ??
@@ -167,9 +178,30 @@ export function PartsOrdersView({
     setOutcomeNotes('');
   };
 
+  const openEditCallModal = (call: ManufacturerCallLog) => {
+    setEditingCall(call);
+    setCallAssetId(call.assetId);
+    setCallReason(call.reason);
+    setOemReferenceId(call.oemReferenceId);
+    setOutcomeNotes(call.outcomeNotes);
+  };
+
   const handleCallSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!callModalAsset || !callModalSupport || !callReason.trim() || !outcomeNotes.trim()) return;
+    if (!callModalAsset || !callModalSupport || !outcomeNotes.trim()) return;
+
+    if (editingCall && onUpdateManufacturerCall) {
+      onUpdateManufacturerCall({
+        ...editingCall,
+        oemReferenceId: oemReferenceId.trim() || 'UNASSIGNED',
+        outcomeNotes: outcomeNotes.trim(),
+      });
+      setCallAssetId(null);
+      setEditingCall(null);
+      return;
+    }
+
+    if (!callReason.trim()) return;
 
     const newCall: ManufacturerCallLog = {
       id: `call-${Date.now()}`,
@@ -372,6 +404,21 @@ export function PartsOrdersView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[200px]">
+              <Search
+                className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search PO #, part #, asset, OEM..."
+                aria-label="Search spare part orders"
+                className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+
             <select
               value={engineerFilter}
               onChange={(e) => setEngineerFilter(e.target.value)}
@@ -423,6 +470,9 @@ export function PartsOrdersView({
                 <th className="py-2.5 px-4">Ordered By</th>
                 <th className="py-2.5 px-4">Expected Delivery</th>
                 <th className="py-2.5 px-4">Status</th>
+                {canDelete && onDeletePartOrder && (
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -493,11 +543,26 @@ export function PartsOrdersView({
                       </span>
                     )}
                   </td>
+                  {canDelete && onDeletePartOrder && (
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => onDeletePartOrder(order.id)}
+                        aria-label={`Delete order ${order.orderNumber}`}
+                        className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
               {filteredOrders.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 px-4 text-center text-sm text-slate-500">
+                  <td
+                    colSpan={canDelete && onDeletePartOrder ? 8 : 7}
+                    className="py-10 px-4 text-center text-sm text-slate-500"
+                  >
                     No spare part orders match the current filter.
                   </td>
                 </tr>
@@ -632,6 +697,9 @@ export function PartsOrdersView({
                     <th className="py-2 px-3">Engineer</th>
                     <th className="py-2 px-3">OEM Case Ref</th>
                     <th className="py-2 px-3">Reason &amp; Manufacturer Guidance</th>
+                    {(isAdmin && (onUpdateManufacturerCall || onDeleteManufacturerCall)) && (
+                      <th className="py-2 px-3 text-right">Actions</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -661,11 +729,42 @@ export function PartsOrdersView({
                         <div className="font-medium text-slate-900">{call.reason}</div>
                         <p className="text-slate-600 mt-0.5">{call.outcomeNotes}</p>
                       </td>
+                      {isAdmin && (onUpdateManufacturerCall || onDeleteManufacturerCall) && (
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {onUpdateManufacturerCall && (
+                              <button
+                                type="button"
+                                onClick={() => openEditCallModal(call)}
+                                aria-label={`Edit OEM call ${call.oemReferenceId}`}
+                                className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {onDeleteManufacturerCall && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteManufacturerCall(call.id)}
+                                aria-label={`Delete OEM call ${call.oemReferenceId}`}
+                                className="p-1.5 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {manufacturerCalls.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-6 px-3 text-center text-slate-500">
+                      <td
+                        colSpan={
+                          isAdmin && (onUpdateManufacturerCall || onDeleteManufacturerCall) ? 6 : 5
+                        }
+                        className="py-6 px-3 text-center text-slate-500"
+                      >
                         No manufacturer support calls logged yet.
                       </td>
                     </tr>
@@ -863,7 +962,9 @@ export function PartsOrdersView({
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <div>
                 <h2 id="oem-call-title" className="text-base font-semibold text-slate-900">
-                  Call Manufacturer &amp; Log Technical Escalation
+                  {editingCall
+                    ? `Update OEM Case Notes — ${editingCall.oemReferenceId}`
+                    : 'Call Manufacturer & Log Technical Escalation'}
                 </h2>
                 <p className="text-xs text-slate-500">
                   {callModalAsset.assetCode} · {callModalAsset.name}
@@ -871,7 +972,10 @@ export function PartsOrdersView({
               </div>
               <button
                 type="button"
-                onClick={() => setCallAssetId(null)}
+                onClick={() => {
+                  setCallAssetId(null);
+                  setEditingCall(null);
+                }}
                 aria-label="Close manufacturer call modal"
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -886,8 +990,9 @@ export function PartsOrdersView({
                 <select
                   id="oem-asset-select"
                   value={callAssetId ?? ''}
+                  disabled={Boolean(editingCall)}
                   onChange={(e) => setCallAssetId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:border-teal-700 focus:outline-none"
                 >
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -921,9 +1026,10 @@ export function PartsOrdersView({
                   id="oem-reason"
                   type="text"
                   required
+                  disabled={Boolean(editingCall)}
                   value={callReason}
                   onChange={(e) => setCallReason(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-500 focus:border-teal-700 focus:outline-none"
                 />
               </div>
 
@@ -958,7 +1064,10 @@ export function PartsOrdersView({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setCallAssetId(null)}
+                  onClick={() => {
+                    setCallAssetId(null);
+                    setEditingCall(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
@@ -967,7 +1076,7 @@ export function PartsOrdersView({
                   type="submit"
                   className="px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
                 >
-                  Save OEM Call Log
+                  {editingCall ? 'Update OEM Call Log' : 'Save OEM Call Log'}
                 </button>
               </div>
             </form>

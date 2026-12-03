@@ -1,0 +1,748 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'chrisjijith@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Administrator'
+          )
+        )
+      );
+    }
+
+    function isActiveUser() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function hasStaffRole(allowedRoles) {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in allowedRoles
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidRoleValue(role) {
+      return role in ['Administrator', 'Biomedical Engineer', 'Supervisor', 'Department User'];
+    }
+
+    function assetExists(assetId) {
+      return isValidId(assetId) && exists(/databases/$(database)/documents/assets/$(assetId));
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data) {
+      return data.createdAt == existing().createdAt && data.updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAsset(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetCode', 'name', 'category', 'manufacturer', 'model',
+        'serialNumber', 'department', 'location', 'assignedEngineer', 'purchaseDate',
+        'purchaseCost', 'expectedLifecycleYears', 'warrantyEnd', 'status', 'riskClass',
+        'lastPmDate', 'nextPmDate', 'nextCalibrationDate', 'safetyCertificationName',
+        'safetyCertificationExpiry', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetCode', 'name', 'category', 'manufacturer', 'model',
+        'serialNumber', 'department', 'location', 'assignedEngineer', 'purchaseDate',
+        'purchaseCost', 'expectedLifecycleYears', 'warrantyEnd', 'status', 'riskClass',
+        'lastPmDate', 'nextPmDate', 'nextCalibrationDate', 'safetyCertificationName',
+        'safetyCertificationExpiry', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.name, 1, 160) &&
+      isBoundedString(data.category, 1, 80) &&
+      isBoundedString(data.manufacturer, 1, 120) &&
+      isBoundedString(data.model, 1, 120) &&
+      isBoundedString(data.serialNumber, 1, 100) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.location, 1, 160) &&
+      isBoundedString(data.assignedEngineer, 0, 120) &&
+      isBoundedString(data.purchaseDate, 10, 10) &&
+      data.purchaseCost is number && data.purchaseCost >= 0 && data.purchaseCost <= 50000000 &&
+      data.expectedLifecycleYears is number && data.expectedLifecycleYears >= 1 && data.expectedLifecycleYears <= 30 &&
+      isBoundedString(data.warrantyEnd, 10, 10) &&
+      data.status in ['Operational', 'Under Repair', 'Under Maintenance', 'Calibration Due', 'Out of Service'] &&
+      data.riskClass in ['High', 'Medium', 'Low'] &&
+      isBoundedString(data.lastPmDate, 10, 10) &&
+      isBoundedString(data.nextPmDate, 10, 10) &&
+      isBoundedString(data.nextCalibrationDate, 10, 10) &&
+      isBoundedString(data.safetyCertificationName, 0, 160) &&
+      isBoundedString(data.safetyCertificationExpiry, 0, 10) &&
+      isBoundedString(data.notes, 0, 1000) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPM(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'frequency',
+        'scheduledDate', 'completedDate', 'assignedEngineer', 'status', 'checklist',
+        'remarks', 'partsReplaced', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'frequency',
+        'scheduledDate', 'completedDate', 'assignedEngineer', 'status', 'checklist',
+        'remarks', 'partsReplaced', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.department, 1, 80) &&
+      data.frequency in ['Quarterly', 'Semi-Annual', 'Annual'] &&
+      isBoundedString(data.scheduledDate, 10, 10) &&
+      isBoundedString(data.completedDate, 0, 10) &&
+      isBoundedString(data.assignedEngineer, 1, 120) &&
+      data.status in ['Scheduled', 'In Progress', 'Completed', 'Overdue'] &&
+      data.checklist is list &&
+      data.checklist.size() <= 30 &&
+      (data.checklist.size() == 0 || (
+        data.checklist[0] is map &&
+        data.checklist[0].keys().hasAll(['id', 'label', 'checked']) &&
+        data.checklist[0].keys().hasOnly(['id', 'label', 'checked']) &&
+        isBoundedString(data.checklist[0].id, 1, 64) &&
+        isBoundedString(data.checklist[0].label, 1, 240) &&
+        data.checklist[0].checked is bool
+      )) &&
+      isBoundedString(data.remarks, 0, 1000) &&
+      isBoundedString(data.partsReplaced, 0, 300) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBreakdown(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'ticketNumber', 'assetId', 'assetCode', 'assetName', 'department',
+        'location', 'reportedBy', 'reportedDate', 'priority', 'faultDescription',
+        'assignedEngineer', 'diagnosis', 'correctiveAction', 'status', 'resolvedDate',
+        'downtimeHours', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'ticketNumber', 'assetId', 'assetCode', 'assetName', 'department',
+        'location', 'reportedBy', 'reportedDate', 'priority', 'faultDescription',
+        'assignedEngineer', 'diagnosis', 'correctiveAction', 'status', 'resolvedDate',
+        'downtimeHours', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isBoundedString(data.ticketNumber, 2, 32) &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.location, 1, 160) &&
+      isBoundedString(data.reportedBy, 1, 120) &&
+      isBoundedString(data.reportedDate, 10, 10) &&
+      data.priority in ['Critical', 'High', 'Medium', 'Low'] &&
+      isBoundedString(data.faultDescription, 1, 1000) &&
+      isBoundedString(data.assignedEngineer, 1, 120) &&
+      isBoundedString(data.diagnosis, 0, 1000) &&
+      isBoundedString(data.correctiveAction, 0, 1000) &&
+      data.status in ['Open', 'In Progress', 'Awaiting Parts', 'Resolved'] &&
+      isBoundedString(data.resolvedDate, 0, 10) &&
+      data.downtimeHours is number && data.downtimeHours >= 0 && data.downtimeHours <= 10000 &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCalibration(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'calibrationDate',
+        'dueDate', 'performedBy', 'standardUsed', 'result', 'deviationNotes',
+        'certificateId', 'certificateFileName', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'calibrationDate',
+        'dueDate', 'performedBy', 'standardUsed', 'result', 'deviationNotes',
+        'certificateId', 'certificateFileName', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.calibrationDate, 10, 10) &&
+      isBoundedString(data.dueDate, 10, 10) &&
+      isBoundedString(data.performedBy, 1, 120) &&
+      isBoundedString(data.standardUsed, 1, 200) &&
+      data.result in ['Pass', 'Fail', 'Conditional'] &&
+      isBoundedString(data.deviationNotes, 0, 1000) &&
+      isBoundedString(data.certificateId, 1, 80) &&
+      isBoundedString(data.certificateFileName, 1, 160) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidContract(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'contractType',
+        'vendor', 'contractNumber', 'startDate', 'endDate', 'annualCost', 'coverageDetails',
+        'contactPhone', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'department', 'contractType',
+        'vendor', 'contractNumber', 'startDate', 'endDate', 'annualCost', 'coverageDetails',
+        'contactPhone', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.department, 1, 80) &&
+      data.contractType in ['Manufacturer Warranty', 'AMC', 'CMC'] &&
+      isBoundedString(data.vendor, 1, 120) &&
+      isBoundedString(data.contractNumber, 1, 64) &&
+      isBoundedString(data.startDate, 10, 10) &&
+      isBoundedString(data.endDate, 10, 10) &&
+      data.annualCost is number && data.annualCost >= 0 && data.annualCost <= 5000000 &&
+      isBoundedString(data.coverageDetails, 1, 500) &&
+      isBoundedString(data.contactPhone, 1, 40) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPartOrder(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'orderNumber', 'assetId', 'assetCode', 'assetName', 'manufacturer',
+        'department', 'partName', 'partNumber', 'quantity', 'unitCost', 'orderedBy',
+        'orderDate', 'expectedDeliveryDate', 'status', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'orderNumber', 'assetId', 'assetCode', 'assetName', 'manufacturer',
+        'department', 'partName', 'partNumber', 'quantity', 'unitCost', 'orderedBy',
+        'orderDate', 'expectedDeliveryDate', 'status', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isBoundedString(data.orderNumber, 2, 32) &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.manufacturer, 1, 120) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.partName, 1, 160) &&
+      isBoundedString(data.partNumber, 1, 80) &&
+      data.quantity is number && data.quantity >= 1 && data.quantity <= 1000 &&
+      data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 1000000 &&
+      isBoundedString(data.orderedBy, 1, 120) &&
+      isBoundedString(data.orderDate, 10, 10) &&
+      isBoundedString(data.expectedDeliveryDate, 10, 10) &&
+      data.status in ['Ordered', 'Shipped', 'Delivered', 'Cancelled'] &&
+      isBoundedString(data.notes, 0, 600) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidManufacturerCall(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'manufacturer', 'supportPhone',
+        'calledBy', 'calledAt', 'reason', 'oemReferenceId', 'outcomeNotes',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetId', 'assetCode', 'assetName', 'manufacturer', 'supportPhone',
+        'calledBy', 'calledAt', 'reason', 'oemReferenceId', 'outcomeNotes',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.assetName, 1, 160) &&
+      isBoundedString(data.manufacturer, 1, 120) &&
+      isBoundedString(data.supportPhone, 1, 40) &&
+      isBoundedString(data.calledBy, 1, 120) &&
+      isBoundedString(data.calledAt, 10, 32) &&
+      isBoundedString(data.reason, 1, 300) &&
+      isBoundedString(data.oemReferenceId, 1, 80) &&
+      isBoundedString(data.outcomeNotes, 1, 1000) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'assetId', 'assetCode', 'timestamp', 'actorName', 'actorRole',
+        'actionType', 'summary', 'details', 'createdByUid', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'assetId', 'assetCode', 'timestamp', 'actorName', 'actorRole',
+        'actionType', 'summary', 'details', 'createdByUid', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.assetId) &&
+      isBoundedString(data.assetCode, 2, 32) &&
+      isBoundedString(data.timestamp, 10, 32) &&
+      isBoundedString(data.actorName, 1, 120) &&
+      isValidRoleValue(data.actorRole) &&
+      data.actionType in [
+        'Asset Registered', 'Engineer Assigned', 'Status Changed', 'Equipment Updated',
+        'PM Scheduled', 'PM Completed', 'Breakdown Reported', 'Breakdown Updated',
+        'Breakdown Resolved', 'Calibration Logged', 'Contract Added',
+        'Part Ordered', 'Part Status Updated', 'Manufacturer Called'
+      ] &&
+      isBoundedString(data.summary, 1, 300) &&
+      isBoundedString(data.details, 0, 1000) &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidStaffProfile(data) {
+      return data.keys().hasAll([
+        'id', 'orgId', 'name', 'role', 'department', 'specialty', 'active',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'orgId', 'name', 'role', 'department', 'specialty', 'active',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.orgId == 'biotrack-main' &&
+      isBoundedString(data.name, 1, 120) &&
+      isValidRoleValue(data.role) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.specialty, 1, 160) &&
+      data.active is bool &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'name', 'role', 'department', 'specialty', 'active',
+        'profileId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'name', 'role', 'department', 'specialty', 'active',
+        'profileId', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      isBoundedString(data.email, 3, 160) &&
+      isBoundedString(data.name, 1, 120) &&
+      isValidRoleValue(data.role) &&
+      isBoundedString(data.department, 1, 80) &&
+      isBoundedString(data.specialty, 1, 160) &&
+      data.active is bool &&
+      isValidId(data.profileId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+      isValidId(data.uid) &&
+      isBoundedString(data.email, 3, 160) &&
+      isValidId(data.grantedBy) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['orgId', 'seededByUid', 'version', 'createdAt']) &&
+      data.keys().hasOnly(['orgId', 'seededByUid', 'version', 'createdAt']) &&
+      data.orgId == 'biotrack-main' &&
+      isValidId(data.seededByUid) &&
+      data.version is number && data.version >= 1 &&
+      data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collections
+    // -------------------------------------------------------------------------
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().id == assetId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']);
+      allow update: if isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        (
+          (
+            hasStaffRole(['Administrator', 'Supervisor']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'assetCode', 'name', 'category', 'manufacturer', 'model', 'serialNumber',
+              'department', 'location', 'assignedEngineer', 'purchaseDate', 'purchaseCost',
+              'expectedLifecycleYears', 'warrantyEnd', 'status', 'riskClass', 'lastPmDate',
+              'nextPmDate', 'nextCalibrationDate', 'safetyCertificationName',
+              'safetyCertificationExpiry', 'notes', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasStaffRole(['Biomedical Engineer']) &&
+            incoming().assignedEngineer == existing().assignedEngineer &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'assetCode', 'name', 'category', 'manufacturer', 'model', 'serialNumber',
+              'department', 'location', 'purchaseDate', 'purchaseCost',
+              'expectedLifecycleYears', 'warrantyEnd', 'status', 'riskClass', 'lastPmDate',
+              'nextPmDate', 'nextCalibrationDate', 'safetyCertificationName',
+              'safetyCertificationExpiry', 'notes', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasStaffRole(['Department User']) &&
+            incoming().status == 'Under Repair' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(assetId) && isAdmin();
+    }
+
+    match /pms/{pmId} {
+      allow get: if isValidId(pmId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(pmId) &&
+        isValidPM(incoming()) &&
+        incoming().id == pmId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(pmId) &&
+        isValidPM(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        (isAdmin() || existing().status != 'Completed') &&
+        (
+          (
+            hasStaffRole(['Administrator', 'Supervisor']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'assignedEngineer', 'scheduledDate', 'completedDate', 'status',
+              'checklist', 'remarks', 'partsReplaced', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasStaffRole(['Biomedical Engineer']) &&
+            incoming().assignedEngineer == existing().assignedEngineer &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedDate', 'status', 'checklist', 'remarks', 'partsReplaced', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(pmId) && isAdmin();
+    }
+
+    match /breakdowns/{ticketId} {
+      allow get: if isValidId(ticketId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(ticketId) &&
+        isValidBreakdown(incoming()) &&
+        incoming().id == ticketId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer', 'Department User']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(ticketId) &&
+        isValidBreakdown(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        (isAdmin() || existing().status != 'Resolved') &&
+        (
+          (
+            hasStaffRole(['Administrator', 'Supervisor']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'diagnosis', 'correctiveAction', 'downtimeHours',
+              'assignedEngineer', 'resolvedDate', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasStaffRole(['Biomedical Engineer']) &&
+            incoming().assignedEngineer == existing().assignedEngineer &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'diagnosis', 'correctiveAction', 'downtimeHours',
+              'resolvedDate', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    match /calibrations/{calibrationId} {
+      allow get: if isValidId(calibrationId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(calibrationId) &&
+        isValidCalibration(incoming()) &&
+        incoming().id == calibrationId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(calibrationId) &&
+        isValidCalibration(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'calibrationDate', 'dueDate', 'performedBy', 'standardUsed',
+          'result', 'deviationNotes', 'certificateId', 'certificateFileName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(calibrationId) && isAdmin();
+    }
+
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(contractId) &&
+        isValidContract(incoming()) &&
+        incoming().id == contractId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(contractId) &&
+        isValidContract(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'contractType', 'vendor', 'contractNumber', 'startDate', 'endDate',
+          'annualCost', 'coverageDetails', 'contactPhone', 'updatedAt'
+        ]);
+      allow delete: if isValidId(contractId) && isAdmin();
+    }
+
+    match /partOrders/{orderId} {
+      allow get: if isValidId(orderId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(orderId) &&
+        isValidPartOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(orderId) &&
+        isValidPartOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        (isAdmin() || !(existing().status in ['Delivered', 'Cancelled'])) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /manufacturerCalls/{callId} {
+      allow get: if isValidId(callId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(callId) &&
+        isValidManufacturerCall(incoming()) &&
+        incoming().id == callId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer']) &&
+        assetExists(incoming().assetId);
+      allow update: if isValidId(callId) &&
+        isValidManufacturerCall(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['outcomeNotes', 'oemReferenceId', 'updatedAt']);
+      allow delete: if isValidId(callId) && isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        hasStaffRole(['Administrator', 'Supervisor', 'Biomedical Engineer', 'Department User']) &&
+        assetExists(incoming().assetId);
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /staffProfiles/{profileId} {
+      allow get: if isValidId(profileId) && isActiveUser();
+      allow list: if isVerifiedUser() && resource.data.orgId == 'biotrack-main';
+      allow create: if isValidId(profileId) &&
+        isValidStaffProfile(incoming()) &&
+        incoming().id == profileId &&
+        incoming().createdByUid == request.auth.uid &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            profileId == request.auth.uid &&
+            incoming().role == 'Department User' &&
+            incoming().active == true
+          )
+        );
+      allow update: if isValidId(profileId) &&
+        isValidStaffProfile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdByUid == existing().createdByUid &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'department', 'specialty', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(profileId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == userId &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == 'Department User' && incoming().active == true)
+        );
+      allow update: if isValidId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().profileId == existing().profileId &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'role', 'department', 'specialty', 'active', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().active == existing().active &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'department', 'specialty', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isValidAdminGrant(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || (isOwner(userId) && isBootstrappedAdmin()));
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /meta/{metaId} {
+      allow get: if isValidId(metaId) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(metaId) &&
+        isValidSeedMeta(incoming()) &&
+        incoming().seededByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(metaId) &&
+        isValidSeedMeta(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        isAdmin();
+      allow delete: if isValidId(metaId) && isAdmin();
+    }
+  }
+}
