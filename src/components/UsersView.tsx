@@ -7,6 +7,7 @@ import { filterUsers, hasPermission } from '../utils/biotrackLogic';
 interface UsersViewProps {
   users: BioTrackUser[];
   currentUser: BioTrackUser;
+  isCloudAuthenticated?: boolean;
   onSwitchUser: (userId: string) => void;
   onAddUser: (user: BioTrackUser) => void;
   onToggleUserActive: (userId: string) => void;
@@ -40,6 +41,7 @@ const PERMISSION_LABELS: Array<{ key: Permission; label: string }> = [
 export function UsersView({
   users,
   currentUser,
+  isCloudAuthenticated = false,
   onSwitchUser,
   onAddUser,
   onToggleUserActive,
@@ -222,18 +224,18 @@ export function UsersView({
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {u.active && !isCurrent && (
+                        {!isCloudAuthenticated && u.active && !isCurrent && (
                           <button
                             type="button"
                             onClick={() => onSwitchUser(u.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100"
                           >
                             <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            Use Role
+                            Switch Operator
                           </button>
                         )}
                         {isCurrent && (
-                          <span className="text-xs font-medium text-slate-500">Current Session</span>
+                          <span className="text-xs font-medium text-slate-500">Current Operator</span>
                         )}
                         {canManageUsers && onUpdateUserProfile && (
                           <button

@@ -1713,6 +1713,17 @@ test('buildDatabaseBackupPayload & parseDatabaseBackupPayload support clean JSON
   assert.equal(roundTrip.collections.assets[0].assetCode, 'BIO-1001');
   assert.equal(roundTrip.storageMode, 'Cloud Firestore');
 
+  const localBackup = buildDatabaseBackupPayload({
+    collections: backup.collections,
+    storageMode: 'Local Workstation Database',
+    hospitalName: 'St. Jude Regional Medical Center',
+    exportedBy: 'Biomedical Administrator',
+    exportedAt: '2026-12-04T09:00:00.000Z',
+  });
+  const localRoundTrip = parseDatabaseBackupPayload(JSON.stringify(localBackup));
+  assert.equal(localRoundTrip.storageMode, 'Local Workstation Database');
+  assert.equal(localRoundTrip.hospitalName, 'St. Jude Regional Medical Center');
+
   assert.throws(() => parseDatabaseBackupPayload('{broken'), /Invalid JSON file/);
   assert.throws(() => parseDatabaseBackupPayload('{"foo":"bar"}'), /Unrecognized backup format/);
 });

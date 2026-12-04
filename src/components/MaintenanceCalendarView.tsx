@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
-import { DEPARTMENTS, TODAY_ISO } from '../data/mockData';
+import { DEPARTMENTS, getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -79,15 +79,23 @@ export function MaintenanceCalendarView({
   onSelectAsset,
   onNavigate,
 }: MaintenanceCalendarViewProps) {
-  const todayYM = parseYearMonth(TODAY_ISO);
+  const todayISO = getTodayISO();
+  const todayYM = parseYearMonth(todayISO);
   const [currentYM, setCurrentYM] = useState<{ year: number; month: number }>(todayYM);
-  const [selectedDate, setSelectedDate] = useState<string>(TODAY_ISO);
+  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'pm' | 'calibration'>('all');
   const [departmentFilter, setDepartmentFilter] = useState<string>('All');
   const [engineerFilter, setEngineerFilter] = useState<string>('All');
 
   const engineers = useMemo(
-    () => users.filter((u) => u.active && u.role === 'Biomedical Engineer'),
+    () =>
+      users.filter(
+        (u) =>
+          u.active &&
+          (u.role === 'Biomedical Engineer' ||
+            u.role === 'Supervisor' ||
+            u.role === 'Administrator'),
+      ),
     [users],
   );
 
@@ -98,14 +106,14 @@ export function MaintenanceCalendarView({
         pms,
         currentYM.year,
         currentYM.month,
-        TODAY_ISO,
+        todayISO,
         {
           type: eventTypeFilter,
           department: departmentFilter,
           engineer: engineerFilter,
         },
       ),
-    [assets, pms, currentYM.year, currentYM.month, eventTypeFilter, departmentFilter, engineerFilter],
+    [assets, pms, currentYM.year, currentYM.month, todayISO, eventTypeFilter, departmentFilter, engineerFilter],
   );
 
   const selectedDay = useMemo(() => {
@@ -122,8 +130,8 @@ export function MaintenanceCalendarView({
     const next = shiftYearMonth(currentYM.year, currentYM.month, delta);
     setCurrentYM(next);
     const nextMonthKey = `${next.year}-${String(next.month).padStart(2, '0')}`;
-    if (TODAY_ISO.startsWith(nextMonthKey)) {
-      setSelectedDate(TODAY_ISO);
+    if (todayISO.startsWith(nextMonthKey)) {
+      setSelectedDate(todayISO);
     } else {
       setSelectedDate(`${nextMonthKey}-01`);
     }
@@ -131,7 +139,7 @@ export function MaintenanceCalendarView({
 
   const handleJumpToday = () => {
     setCurrentYM(todayYM);
-    setSelectedDate(TODAY_ISO);
+    setSelectedDate(todayISO);
   };
 
   const nextDeadlineDay = useMemo(
@@ -182,7 +190,7 @@ export function MaintenanceCalendarView({
           <p className="mt-2 font-mono text-2xl font-semibold text-amber-700 tabular-nums">
             {calendarSummary.upcomingCount}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Scheduled from {TODAY_ISO} onward</p>
+          <p className="mt-1 text-xs text-slate-500">Scheduled from {todayISO} onward</p>
         </div>
       </section>
 
@@ -218,7 +226,7 @@ export function MaintenanceCalendarView({
                 onClick={handleJumpToday}
                 className="px-3 py-1.5 text-xs font-medium text-teal-700 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 whitespace-nowrap"
               >
-                Today ({TODAY_ISO})
+                Today ({todayISO})
               </button>
             )}
           </div>

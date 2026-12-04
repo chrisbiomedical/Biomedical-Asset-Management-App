@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Building2,
   Cloud,
   Database,
   Download,
@@ -7,9 +8,10 @@ import {
   HardDrive,
   History,
   Search,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import { TODAY_ISO } from '../data/mockData';
+import { getTodayISO } from '../data/mockData';
 import type {
   ActivityActionType,
   ActivityLogEntry,
@@ -47,6 +49,9 @@ interface AuditBackupViewProps {
   users: BioTrackUser[];
   currentUser: BioTrackUser;
   userRole: UserRole;
+  hospitalName?: string;
+  onUpdateHospitalName?: (name: string) => void;
+  onClearWorkspaceData?: () => void;
   isCloudAuthenticated: boolean;
   cloudEmail?: string | null;
   onSelectAsset: (assetId: string) => void;
@@ -85,6 +90,9 @@ export function AuditBackupView({
   users,
   currentUser,
   userRole,
+  hospitalName = 'BioTrack Clinical Engineering',
+  onUpdateHospitalName,
+  onClearWorkspaceData,
   isCloudAuthenticated,
   cloudEmail,
   onSelectAsset,
@@ -96,6 +104,11 @@ export function AuditBackupView({
   const [actionFilter, setActionFilter] = useState<'All' | ActivityActionType>('All');
   const [csvPreview, setCsvPreview] = useState<CsvAssetImportResult | null>(null);
   const [backupPreview, setBackupPreview] = useState<BioTrackDatabaseBackup | null>(null);
+  const [facilityDraft, setFacilityDraft] = useState(hospitalName);
+
+  useEffect(() => {
+    setFacilityDraft(hospitalName);
+  }, [hospitalName]);
 
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
@@ -103,6 +116,15 @@ export function AuditBackupView({
   const canManageAssets = hasPermission(userRole, 'manage_assets');
   const canExport = hasPermission(userRole, 'export_reports');
   const isAdmin = userRole === 'Administrator';
+  const operationalRecordCount =
+    assets.length +
+    pms.length +
+    breakdowns.length +
+    calibrations.length +
+    contracts.length +
+    partOrders.length +
+    manufacturerCalls.length +
+    activityLogs.length;
 
   const collectionsSnapshot: BioTrackBackupCollections = useMemo(
     () => ({
@@ -151,7 +173,8 @@ export function AuditBackupView({
   const handleExportJsonBackup = () => {
     const payload = buildDatabaseBackupPayload({
       collections: collectionsSnapshot,
-      storageMode: isCloudAuthenticated ? 'Cloud Firestore' : 'Local Browser Storage',
+      hospitalName,
+      storageMode: isCloudAuthenticated ? 'Cloud Firestore' : 'Local Workstation Database',
       exportedBy: `${currentUser.name} (${currentUser.role})`,
     });
     const fileName = exportDatabaseBackupJson(payload);
@@ -182,7 +205,7 @@ export function AuditBackupView({
     if (!file) return;
     try {
       const text = await file.text();
-      const result = parseAssetsCsvImport(text, assets, currentUser.name, TODAY_ISO);
+      const result = parseAssetsCsvImport(text, assets, currentUser.name, getTodayISO());
       setCsvPreview(result);
       setBackupPreview(null);
       if (result.importedAssets.length === 0) {
@@ -227,8 +250,8 @@ export function AuditBackupView({
                   </>
                 ) : (
                   <>
-                    Operating in <strong className="text-slate-900">Local Browser Storage</strong>.
-                    Sign in with Google from the sidebar to sync all collections to Cloud Firestore.
+                    Operating on <strong className="text-slate-900">Local Workstation Storage</strong>.
+                    Sign in with Google from the sidebar to sync all collections with Cloud Firestore.
                   </>
                 )}
               </p>
@@ -259,6 +282,53 @@ export function AuditBackupView({
             </div>
           ))}
         </div>
+
+        {(onUpdateHospitalName || (isAdmin && onClearWorkspaceData)) && (
+          <div className="pt-4 border-t border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {onUpdateHospitalName && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleaned = facilityDraft.trim();
+                  if (cleaned) onUpdateHospitalName(cleaned);
+                }}
+                className="flex flex-wrap items-center gap-2.5"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                  <Building2 className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  Hospital / Facility Name:
+                </span>
+                <input
+                  type="text"
+                  aria-label="Hospital or Facility Name"
+                  value={facilityDraft}
+                  onChange={(e) => setFacilityDraft(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:border-teal-700 focus:outline-none w-60"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 whitespace-nowrap"
+                >
+                  Update Facility Name
+                </button>
+              </form>
+            )}
+
+            {isAdmin && onClearWorkspaceData && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={operationalRecordCount === 0}
+                  onClick={onClearWorkspaceData}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear All Workspace Records ({operationalRecordCount})
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* JSON Backup, Restore & Bulk CSV Asset Import */}

@@ -678,6 +678,10 @@ export function downloadAssetCsvTemplate(): string {
     'safetyCertificationExpiry',
     'notes',
   ];
+  const today = new Date().toISOString().slice(0, 10);
+  const year = Number(today.slice(0, 4));
+  const nextYear = `${year + 1}${today.slice(4)}`;
+  const twoYears = `${year + 2}${today.slice(4)}`;
   const sampleRow = [
     '',
     'BeneVision N17 Patient Monitor',
@@ -687,15 +691,15 @@ export function downloadAssetCsvTemplate(): string {
     'SN-MR-N17-8842',
     'ICU',
     'ICU Bay 09',
-    'Rohan Nair',
-    '2026-11-19',
+    'Biomedical Administrator',
+    today,
     '18500',
     '8',
-    '2028-11-19',
+    twoYears,
     'Operational',
     'High',
     'IEC 60601-1 Electrical Safety',
-    '2027-11-19',
+    nextYear,
     'Leave assetCode blank to auto-assign next sequential BIO code',
   ];
   const escape = (val: string) =>

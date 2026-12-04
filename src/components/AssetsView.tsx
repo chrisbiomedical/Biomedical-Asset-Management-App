@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpDown,
   CalendarClock,
@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { DEPARTMENTS, EQUIPMENT_CATEGORIES, TODAY_ISO } from '../data/mockData';
+import { DEPARTMENTS, EQUIPMENT_CATEGORIES, getTodayISO } from '../data/mockData';
 import type {
   ActivityLogEntry,
   Asset,
@@ -59,6 +59,8 @@ interface AssetsViewProps {
   onDeleteAsset: (assetId: string) => void;
   onSelectAsset: (assetId: string) => void;
   onOpenQR: (asset: Asset) => void;
+  autoOpenRegister?: boolean;
+  onConsumedAutoOpenRegister?: () => void;
 }
 
 const STATUS_OPTIONS: Array<'All' | OperationalStatus> = [
@@ -86,7 +88,10 @@ export function AssetsView({
   onDeleteAsset,
   onSelectAsset,
   onOpenQR,
+  autoOpenRegister = false,
+  onConsumedAutoOpenRegister,
 }: AssetsViewProps) {
+  const todayISO = getTodayISO();
   const [query, setQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState<'All' | OperationalStatus>('All');
@@ -100,15 +105,16 @@ export function AssetsView({
   const [formError, setFormError] = useState('');
 
   const engineers = users.filter(
-    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Supervisor'),
+    (u) =>
+      u.active &&
+      (u.role === 'Biomedical Engineer' || u.role === 'Supervisor' || u.role === 'Administrator'),
   );
   const biomedicalEngineers = users.filter(
     (u) => u.active && u.role === 'Biomedical Engineer',
   );
   const assignableEngineers = biomedicalEngineers.length > 0 ? biomedicalEngineers : engineers;
-  const [bulkEngineer, setBulkEngineer] = useState(
-    assignableEngineers[0]?.name ?? 'Rohan Nair',
-  );
+  const defaultEngineerName = assignableEngineers[0]?.name ?? 'Unassigned';
+  const [bulkEngineer, setBulkEngineer] = useState(defaultEngineerName);
 
   const [assetCode, setAssetCode] = useState('');
   const [name, setName] = useState('');
@@ -118,20 +124,18 @@ export function AssetsView({
   const [serialNumber, setSerialNumber] = useState('');
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
   const [location, setLocation] = useState('');
-  const [assignedEngineer, setAssignedEngineer] = useState(
-    assignableEngineers[0]?.name ?? 'Rohan Nair',
-  );
-  const [purchaseDate, setPurchaseDate] = useState(TODAY_ISO);
+  const [assignedEngineer, setAssignedEngineer] = useState(defaultEngineerName);
+  const [purchaseDate, setPurchaseDate] = useState(todayISO);
   const [purchaseCost, setPurchaseCost] = useState('15000');
   const [expectedLifecycleYears, setExpectedLifecycleYears] = useState(
     String(defaultLifecycleYearsForCategory(EQUIPMENT_CATEGORIES[0])),
   );
-  const [warrantyEnd, setWarrantyEnd] = useState(addMonthsISO(TODAY_ISO, 24));
+  const [warrantyEnd, setWarrantyEnd] = useState(addMonthsISO(todayISO, 24));
   const [safetyCertificationName, setSafetyCertificationName] = useState(
     defaultSafetyCertificationForCategory(EQUIPMENT_CATEGORIES[0]),
   );
   const [safetyCertificationExpiry, setSafetyCertificationExpiry] = useState(
-    addMonthsISO(TODAY_ISO, 12),
+    addMonthsISO(todayISO, 12),
   );
   const [status, setStatus] = useState<OperationalStatus>('Operational');
   const [riskClass, setRiskClass] = useState<RiskClass>('High');
@@ -144,7 +148,7 @@ export function AssetsView({
 
   const baseFiltered = filterAssets(assets, query, departmentFilter, statusFilter, engineerFilter);
   const indicatorByAssetId = new Map(
-    assets.map((asset) => [asset.id, deriveAssetInventoryIndicators(asset, pms, TODAY_ISO)]),
+    assets.map((asset) => [asset.id, deriveAssetInventoryIndicators(asset, pms, todayISO)]),
   );
   const expiringWarrantyCount = baseFiltered.filter(
     (asset) => indicatorByAssetId.get(asset.id)?.warrantyState === 'Expiring Soon',
@@ -159,7 +163,7 @@ export function AssetsView({
   const preSorted = attentionOnly
     ? baseFiltered.filter((asset) => indicatorByAssetId.get(asset.id)?.needsAttention)
     : baseFiltered;
-  const filtered = sortAssets(preSorted, sortBy, sortDir, TODAY_ISO);
+  const filtered = sortAssets(preSorted, sortBy, sortDir, todayISO);
 
   const visibleIds = filtered.map((a) => a.id);
   const selectedVisibleCount = visibleIds.filter((id) => selectedIds.has(id)).length;
@@ -223,11 +227,12 @@ export function AssetsView({
         { header: 'Warranty End', accessor: (r) => r.warrantyEnd },
         { header: 'Status', accessor: (r) => r.status },
       ],
-      `BioTrack_Selected_Assets_${TODAY_ISO}`,
+      `BioTrack_Selected_Assets_${todayISO}`,
     );
   };
 
   const openAddModal = () => {
+    const today = getTodayISO();
     setEditingAsset(null);
     setFormError('');
     setAssetCode(generateNextAssetCode(assets));
@@ -238,18 +243,25 @@ export function AssetsView({
     setSerialNumber('');
     setDepartment(DEPARTMENTS[0]);
     setLocation('');
-    setAssignedEngineer(assignableEngineers[0]?.name ?? 'Rohan Nair');
-    setPurchaseDate(TODAY_ISO);
+    setAssignedEngineer(assignableEngineers[0]?.name ?? 'Unassigned');
+    setPurchaseDate(today);
     setPurchaseCost('15000');
     setExpectedLifecycleYears(String(defaultLifecycleYearsForCategory(EQUIPMENT_CATEGORIES[0])));
-    setWarrantyEnd(addMonthsISO(TODAY_ISO, 24));
+    setWarrantyEnd(addMonthsISO(today, 24));
     setSafetyCertificationName(defaultSafetyCertificationForCategory(EQUIPMENT_CATEGORIES[0]));
-    setSafetyCertificationExpiry(addMonthsISO(TODAY_ISO, 12));
+    setSafetyCertificationExpiry(addMonthsISO(today, 12));
     setStatus('Operational');
     setRiskClass('High');
     setNotes('');
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (autoOpenRegister && canManage) {
+      openAddModal();
+      onConsumedAutoOpenRegister?.();
+    }
+  }, [autoOpenRegister]);
 
   const openEditModal = (asset: Asset) => {
     setEditingAsset(asset);
@@ -262,7 +274,7 @@ export function AssetsView({
     setSerialNumber(asset.serialNumber);
     setDepartment(asset.department);
     setLocation(asset.location);
-    setAssignedEngineer(asset.assignedEngineer || assignableEngineers[0]?.name || 'Rohan Nair');
+    setAssignedEngineer(asset.assignedEngineer || assignableEngineers[0]?.name || 'Unassigned');
     setPurchaseDate(asset.purchaseDate);
     setPurchaseCost(String(asset.purchaseCost));
     setExpectedLifecycleYears(String(resolveAssetLifecycleYears(asset)));
@@ -370,7 +382,7 @@ export function AssetsView({
       calibrations: calibrations.filter((c) => c.assetId === asset.id),
       contracts: contracts.filter((c) => c.assetId === asset.id),
       activityLogs: activityLogs.filter((l) => l.assetId === asset.id),
-      generatedDate: TODAY_ISO,
+      generatedDate: todayISO,
     });
   };
 
@@ -626,11 +638,11 @@ export function AssetsView({
                   purchaseCost: asset.purchaseCost,
                   purchaseDate: asset.purchaseDate,
                   expectedLifecycleYears: resolveAssetLifecycleYears(asset),
-                  referenceDate: TODAY_ISO,
+                  referenceDate: todayISO,
                 });
                 const indicators =
                   indicatorByAssetId.get(asset.id) ??
-                  deriveAssetInventoryIndicators(asset, pms, TODAY_ISO);
+                  deriveAssetInventoryIndicators(asset, pms, todayISO);
                 const isSelected = selectedIds.has(asset.id);
                 const rowHighlightClass = isSelected
                   ? 'bg-teal-50/50 hover:bg-teal-50/80'
@@ -819,7 +831,25 @@ export function AssetsView({
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={9} className="py-12 px-4 text-center text-sm text-slate-500">
-                    No equipment matches your current search and filter criteria.
+                    {assets.length === 0 ? (
+                      <div className="space-y-3">
+                        <p className="font-medium text-slate-700">
+                          No medical equipment registered in this workspace yet.
+                        </p>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={openAddModal}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            Register First Equipment
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      'No equipment matches your current search and filter criteria.'
+                    )}
                   </td>
                 </tr>
               )}
@@ -1000,6 +1030,7 @@ export function AssetsView({
                         {eng.name}
                       </option>
                     ))}
+                    <option value="Unassigned">Unassigned</option>
                   </select>
                 </div>
 

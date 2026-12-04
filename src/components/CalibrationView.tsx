@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FileCheck, FileDown, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
-import { TODAY_ISO } from '../data/mockData';
+import { getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -47,15 +47,18 @@ export function CalibrationView({
   const [previewRecord, setPreviewRecord] = useState<CalibrationRecord | null>(null);
   const [lastLoggedCalId, setLastLoggedCalId] = useState<string | null>(null);
 
+  const todayISO = getTodayISO();
   const engineers = users.filter(
-    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Supervisor'),
+    (u) =>
+      u.active &&
+      (u.role === 'Biomedical Engineer' || u.role === 'Supervisor' || u.role === 'Administrator'),
   );
 
   const [assetId, setAssetId] = useState(assets[0]?.id ?? '');
-  const [calibrationDate, setCalibrationDate] = useState(TODAY_ISO);
-  const [dueDate, setDueDate] = useState(addMonthsISO(TODAY_ISO, 6));
+  const [calibrationDate, setCalibrationDate] = useState(todayISO);
+  const [dueDate, setDueDate] = useState(addMonthsISO(todayISO, 6));
   const [performedBy, setPerformedBy] = useState(
-    assets[0]?.assignedEngineer || engineers[0]?.name || 'Rohan Nair',
+    assets[0]?.assignedEngineer || engineers[0]?.name || 'Unassigned',
   );
   const [standardUsed, setStandardUsed] = useState('Fluke ProSim 8 Vital Signs Simulator');
   const [result, setResult] = useState<CalibrationResult>('Pass');
@@ -72,31 +75,32 @@ export function CalibrationView({
     : null;
 
   const assetStatusMap = new Map(
-    assets.map((a) => [a.id, deriveCalibrationStatus(a.nextCalibrationDate, TODAY_ISO)]),
+    assets.map((a) => [a.id, deriveCalibrationStatus(a.nextCalibrationDate, todayISO)]),
   );
 
   const counts: Record<CalTab, number> = {
     All: calibrations.length,
     Overdue: calibrations.filter(
-      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, TODAY_ISO)).status === 'Overdue',
+      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, todayISO)).status === 'Overdue',
     ).length,
     'Due Soon': calibrations.filter(
-      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, TODAY_ISO)).status === 'Due Soon',
+      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, todayISO)).status === 'Due Soon',
     ).length,
     Compliant: calibrations.filter(
-      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, TODAY_ISO)).status === 'Compliant',
+      (c) => (assetStatusMap.get(c.assetId) ?? deriveCalibrationStatus(c.dueDate, todayISO)).status === 'Compliant',
     ).length,
   };
 
-  const filtered = filterCalibrations(calibrations, assets, query, tab, TODAY_ISO);
+  const filtered = filterCalibrations(calibrations, assets, query, tab, todayISO);
 
   const openAddModal = () => {
+    const today = getTodayISO();
     const firstAsset = assets[0];
     setEditingCal(null);
     setAssetId(firstAsset?.id ?? '');
-    setCalibrationDate(TODAY_ISO);
-    setDueDate(addMonthsISO(TODAY_ISO, 6));
-    setPerformedBy(firstAsset?.assignedEngineer || engineers[0]?.name || 'Rohan Nair');
+    setCalibrationDate(today);
+    setDueDate(addMonthsISO(today, 6));
+    setPerformedBy(firstAsset?.assignedEngineer || engineers[0]?.name || 'Unassigned');
     setStandardUsed('Fluke ProSim 8 Vital Signs Simulator');
     setResult('Pass');
     setDeviationNotes('');
@@ -190,7 +194,7 @@ export function CalibrationView({
                 exportCalibrationWorkReportExcel(
                   lastLoggedCal,
                   assets.find((a) => a.id === lastLoggedCal.assetId),
-                  TODAY_ISO,
+                  todayISO,
                 )
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap"
@@ -273,7 +277,7 @@ export function CalibrationView({
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.map((rec) => {
-                const dueStatus = deriveCalibrationStatus(rec.dueDate, TODAY_ISO);
+                const dueStatus = deriveCalibrationStatus(rec.dueDate, todayISO);
                 return (
                   <tr key={rec.id} className="hover:bg-slate-50">
                     <td className="py-2.5 px-4 font-mono text-xs font-medium text-slate-800 whitespace-nowrap">
@@ -325,7 +329,7 @@ export function CalibrationView({
                               exportCalibrationWorkReportExcel(
                                 rec,
                                 assets.find((a) => a.id === rec.assetId),
-                                TODAY_ISO,
+                                todayISO,
                               )
                             }
                             aria-label={`Download work report for ${rec.certificateId}`}
@@ -416,13 +420,16 @@ export function CalibrationView({
                 <select
                   id="cal-asset"
                   value={assetId}
-                  disabled={Boolean(editingCal)}
+                  disabled={Boolean(editingCal) || assets.length === 0}
                   onChange={(e) => handleAssetChange(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:border-teal-700 focus:outline-none"
                 >
+                  {assets.length === 0 && (
+                    <option value="">No registered equipment yet</option>
+                  )}
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.assetCode} — {a.name} ({a.assignedEngineer})
+                      {a.assetCode} — {a.name} ({a.assignedEngineer || 'Unassigned'})
                     </option>
                   ))}
                 </select>

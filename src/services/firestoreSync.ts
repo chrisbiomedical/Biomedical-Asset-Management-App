@@ -11,17 +11,6 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import {
-  INITIAL_ACTIVITY_LOGS,
-  INITIAL_ASSETS,
-  INITIAL_BREAKDOWNS,
-  INITIAL_CALIBRATIONS,
-  INITIAL_CONTRACTS,
-  INITIAL_MANUFACTURER_CALLS,
-  INITIAL_PART_ORDERS,
-  INITIAL_PMS,
-  INITIAL_USERS,
-} from '../data/mockData';
 import type {
   ActivityLogEntry,
   Asset,
@@ -121,118 +110,75 @@ export async function seedCloudDatabaseIfEmpty(adminUid: string): Promise<boolea
     return false;
   }
 
-  // Batch 1: Assets MUST be committed first so child collection assetExists() checks succeed
-  const assetOps: BatchWriteOp[] = INITIAL_ASSETS.map((asset) => {
-    const clean = sanitizeAssetForFirestore(asset, adminUid);
-    return {
-      type: 'set',
-      ref: doc(db, 'assets', clean.id),
-      data: {
-        ...clean,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+  // Initialize a clean, production-ready hospital workspace marker with zero sample/demo data
+  await commitChunkedBatch(
+    [
+      {
+        type: 'set',
+        ref: metaRef,
+        data: {
+          orgId: ORG_ID,
+          seededByUid: sanitizeId(adminUid, 'admin'),
+          version: 2,
+          createdAt: serverTimestamp(),
+        },
       },
-    };
-  });
-  await commitChunkedBatch(assetOps, 'assets');
+    ],
+    'meta/seedState',
+  );
+  return true;
+}
 
-  // Batch 2: Dependent collections, non-PII staff roster, user accounts, and seedState marker
+export async function cloudClearWorkspaceData(params: {
+  assetIds: string[];
+  pmIds: string[];
+  breakdownIds: string[];
+  calibrationIds: string[];
+  contractIds: string[];
+  partOrderIds: string[];
+  callIds: string[];
+  logIds: string[];
+}): Promise<void> {
+  // Delete dependent collections before deleting parent equipment assets
   const childOps: BatchWriteOp[] = [
-    ...INITIAL_PMS.map((pm) => {
-      const clean = sanitizePMForFirestore(pm, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'pms', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_BREAKDOWNS.map((ticket) => {
-      const clean = sanitizeBreakdownForFirestore(ticket, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'breakdowns', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_CALIBRATIONS.map((record) => {
-      const clean = sanitizeCalibrationForFirestore(record, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'calibrations', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_CONTRACTS.map((contract) => {
-      const clean = sanitizeContractForFirestore(contract, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'contracts', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_PART_ORDERS.map((order) => {
-      const clean = sanitizePartOrderForFirestore(order, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'partOrders', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_MANUFACTURER_CALLS.map((call) => {
-      const clean = sanitizeManufacturerCallForFirestore(call, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'manufacturerCalls', clean.id),
-        data: { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_ACTIVITY_LOGS.map((entry) => {
-      const clean = sanitizeActivityLogForFirestore(entry, adminUid);
-      return {
-        type: 'set' as const,
-        ref: doc(db, 'activityLogs', clean.id),
-        data: { ...clean, createdAt: serverTimestamp() },
-      };
-    }),
-    ...INITIAL_USERS.flatMap((user) => {
-      const staff = sanitizeStaffProfileForFirestore(user, adminUid);
-      const account = sanitizeUserAccountForFirestore({
-        uid: staff.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        department: user.department,
-        specialty: user.specialty,
-        active: user.active,
-        profileId: staff.id,
-      });
-      return [
-        {
-          type: 'set' as const,
-          ref: doc(db, 'staffProfiles', staff.id),
-          data: { ...staff, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-        },
-        {
-          type: 'set' as const,
-          ref: doc(db, 'users', account.uid),
-          data: { ...account, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
-        },
-      ];
-    }),
-    {
-      type: 'set',
-      ref: metaRef,
-      data: {
-        orgId: ORG_ID,
-        seededByUid: sanitizeId(adminUid, 'admin'),
-        version: 1,
-        createdAt: serverTimestamp(),
-      },
-    },
+    ...params.pmIds.map((id) => ({ type: 'delete' as const, ref: doc(db, 'pms', sanitizeId(id, 'pm')) })),
+    ...params.breakdownIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'breakdowns', sanitizeId(id, 'bd')),
+    })),
+    ...params.calibrationIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'calibrations', sanitizeId(id, 'cal')),
+    })),
+    ...params.contractIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'contracts', sanitizeId(id, 'cnt')),
+    })),
+    ...params.partOrderIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'partOrders', sanitizeId(id, 'po')),
+    })),
+    ...params.callIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'manufacturerCalls', sanitizeId(id, 'call')),
+    })),
+    ...params.logIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'activityLogs', sanitizeId(id, 'log')),
+    })),
   ];
 
-  await commitChunkedBatch(childOps, 'meta/seedState');
-  return true;
+  if (childOps.length > 0) {
+    await commitChunkedBatch(childOps, 'clearWorkspaceChildren');
+  }
+
+  if (params.assetIds.length > 0) {
+    const assetOps: BatchWriteOp[] = params.assetIds.map((id) => ({
+      type: 'delete' as const,
+      ref: doc(db, 'assets', sanitizeId(id, 'asset')),
+    }));
+    await commitChunkedBatch(assetOps, 'clearWorkspaceAssets');
+  }
 }
 
 export async function ensureUserAndSeedCloud(

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ClipboardCheck, FileDown, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { DEFAULT_PM_CHECKLIST, TODAY_ISO } from '../data/mockData';
+import { DEFAULT_PM_CHECKLIST, getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -46,6 +46,7 @@ export function PMView({
   onCompletePM,
   onSelectAsset,
 }: PMViewProps) {
+  const todayISO = getTodayISO();
   const [tab, setTab] = useState<PMTab>('All');
   const [query, setQuery] = useState('');
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -54,15 +55,17 @@ export function PMView({
   const [lastCompletedPmId, setLastCompletedPmId] = useState<string | null>(null);
 
   const engineers = users.filter(
-    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Supervisor'),
+    (u) =>
+      u.active &&
+      (u.role === 'Biomedical Engineer' || u.role === 'Supervisor' || u.role === 'Administrator'),
   );
 
   // Schedule / Edit PM form state
   const [assetId, setAssetId] = useState(assets[0]?.id ?? '');
   const [frequency, setFrequency] = useState<PMFrequency>('Quarterly');
-  const [scheduledDate, setScheduledDate] = useState(TODAY_ISO);
+  const [scheduledDate, setScheduledDate] = useState(todayISO);
   const [assignedEngineer, setAssignedEngineer] = useState(
-    assets[0]?.assignedEngineer || engineers[0]?.name || 'Rohan Nair',
+    assets[0]?.assignedEngineer || engineers[0]?.name || 'Unassigned',
   );
   const [pmStatusEdit, setPmStatusEdit] = useState<PMStatus>('Scheduled');
   const [remarks, setRemarks] = useState('');
@@ -71,7 +74,7 @@ export function PMView({
   const [checklistState, setChecklistState] = useState<PreventiveMaintenance['checklist']>([]);
   const [execRemarks, setExecRemarks] = useState('');
   const [partsReplaced, setPartsReplaced] = useState('');
-  const [completedDate, setCompletedDate] = useState(TODAY_ISO);
+  const [completedDate, setCompletedDate] = useState(todayISO);
 
   const canSchedule = hasPermission(userRole, 'schedule_pm');
   const canAssignEngineer = hasPermission(userRole, 'assign_engineer');
@@ -85,10 +88,10 @@ export function PMView({
 
   const enriched = pms.map((pm) => ({
     ...pm,
-    effectiveStatus: derivePMStatus(pm, TODAY_ISO),
+    effectiveStatus: derivePMStatus(pm, todayISO),
   }));
 
-  const filtered = filterPreventiveMaintenances(pms, query, tab, TODAY_ISO);
+  const filtered = filterPreventiveMaintenances(pms, query, tab, todayISO);
 
   const counts = {
     All: enriched.length,
@@ -100,12 +103,13 @@ export function PMView({
   };
 
   const openNewScheduleModal = () => {
+    const today = getTodayISO();
     setEditingPm(null);
     const firstAsset = assets[0];
     setAssetId(firstAsset?.id ?? '');
     setFrequency('Quarterly');
-    setScheduledDate(TODAY_ISO);
-    setAssignedEngineer(firstAsset?.assignedEngineer || engineers[0]?.name || 'Rohan Nair');
+    setScheduledDate(today);
+    setAssignedEngineer(firstAsset?.assignedEngineer || engineers[0]?.name || 'Unassigned');
     setPmStatusEdit('Scheduled');
     setRemarks('');
     setScheduleOpen(true);
@@ -168,7 +172,7 @@ export function PMView({
     setChecklistState(pm.checklist.map((item) => ({ ...item })));
     setExecRemarks(pm.remarks);
     setPartsReplaced(pm.partsReplaced ?? 'None');
-    setCompletedDate(TODAY_ISO);
+    setCompletedDate(getTodayISO());
   };
 
   const handleExecuteSubmit = (e: React.FormEvent) => {
@@ -200,7 +204,7 @@ export function PMView({
           <div className="text-xs text-emerald-900">
             <span className="font-semibold">PM Work Completed:</span>{' '}
             <span className="font-mono font-semibold">{lastCompletedPm.assetCode}</span> —{' '}
-            {lastCompletedPm.assetName} ({lastCompletedPm.completedDate ?? TODAY_ISO}).
+            {lastCompletedPm.assetName} ({lastCompletedPm.completedDate ?? todayISO}).
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -209,7 +213,7 @@ export function PMView({
                 exportPMWorkReportExcel(
                   lastCompletedPm,
                   assets.find((a) => a.id === lastCompletedPm.assetId),
-                  TODAY_ISO,
+                  todayISO,
                 )
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap"
@@ -357,7 +361,7 @@ export function PMView({
                               exportPMWorkReportExcel(
                                 pm,
                                 assets.find((a) => a.id === pm.assetId),
-                                TODAY_ISO,
+                                todayISO,
                               )
                             }
                             aria-label={`Download PM work report for ${pm.assetCode}`}
@@ -433,13 +437,16 @@ export function PMView({
                 <select
                   id="pm-asset"
                   value={assetId}
-                  disabled={Boolean(editingPm)}
+                  disabled={Boolean(editingPm) || assets.length === 0}
                   onChange={(e) => handleAssetChange(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
+                  {assets.length === 0 && (
+                    <option value="">No registered equipment yet</option>
+                  )}
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.assetCode} — {a.name} ({a.department} · {a.assignedEngineer})
+                      {a.assetCode} — {a.name} ({a.department} · {a.assignedEngineer || 'Unassigned'})
                     </option>
                   ))}
                 </select>

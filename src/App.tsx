@@ -23,16 +23,9 @@ import { ToastStack } from './components/ToastStack';
 import { UsersView } from './components/UsersView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
-  INITIAL_ACTIVITY_LOGS,
-  INITIAL_ASSETS,
-  INITIAL_BREAKDOWNS,
-  INITIAL_CALIBRATIONS,
-  INITIAL_CONTRACTS,
-  INITIAL_MANUFACTURER_CALLS,
-  INITIAL_PART_ORDERS,
-  INITIAL_PMS,
-  INITIAL_USERS,
-  TODAY_ISO,
+  DEFAULT_CLEAN_ADMIN,
+  DEFAULT_HOSPITAL_NAME,
+  getTodayISO,
 } from './data/mockData';
 import { auth, googleProvider, testConnection } from './firebase';
 import {
@@ -42,6 +35,7 @@ import {
   cloudAddUser,
   cloudAssignEngineer,
   cloudBulkAssignEngineer,
+  cloudClearWorkspaceData,
   cloudCompletePM,
   cloudDeleteAsset,
   cloudDeleteBreakdown,
@@ -104,7 +98,8 @@ import {
 } from './utils/biotrackLogic';
 import { exportDatabaseBackupJson } from './utils/exporters';
 
-const STORAGE_KEY = 'biotrack_cmms_state_v2';
+const STORAGE_KEY = 'biotrack_cmms_workspace_v3';
+const FACILITY_STORAGE_KEY = 'biotrack_facility_settings_v1';
 
 interface PersistedState {
   assets: Asset[];
@@ -119,6 +114,20 @@ interface PersistedState {
   currentUserId: string;
 }
 
+function loadHospitalName(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(FACILITY_STORAGE_KEY);
+      if (saved && saved.trim().length > 0) {
+        return saved.trim();
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return DEFAULT_HOSPITAL_NAME;
+}
+
 function loadInitialState(): PersistedState {
   if (typeof window !== 'undefined') {
     try {
@@ -131,53 +140,40 @@ function loadInitialState(): PersistedState {
           Array.isArray(parsed.breakdowns) &&
           Array.isArray(parsed.calibrations) &&
           Array.isArray(parsed.contracts) &&
-          Array.isArray(parsed.users)
+          Array.isArray(parsed.users) &&
+          parsed.users.length > 0
         ) {
           return {
-            assets: parsed.assets.map((a) => {
-              const seedMatch = INITIAL_ASSETS.find((seed) => seed.id === a.id);
-              return {
-                ...a,
-                assignedEngineer: a.assignedEngineer || 'Rohan Nair',
-                safetyCertificationName:
-                  a.safetyCertificationName ?? seedMatch?.safetyCertificationName,
-                safetyCertificationExpiry:
-                  a.safetyCertificationExpiry ?? seedMatch?.safetyCertificationExpiry,
-              };
-            }),
+            assets: parsed.assets,
             pms: parsed.pms,
             breakdowns: parsed.breakdowns,
             calibrations: parsed.calibrations,
             contracts: parsed.contracts,
-            partOrders: Array.isArray(parsed.partOrders)
-              ? parsed.partOrders
-              : INITIAL_PART_ORDERS,
+            partOrders: Array.isArray(parsed.partOrders) ? parsed.partOrders : [],
             manufacturerCalls: Array.isArray(parsed.manufacturerCalls)
               ? parsed.manufacturerCalls
-              : INITIAL_MANUFACTURER_CALLS,
+              : [],
             users: parsed.users,
-            activityLogs: Array.isArray(parsed.activityLogs)
-              ? parsed.activityLogs
-              : INITIAL_ACTIVITY_LOGS,
-            currentUserId: parsed.currentUserId ?? INITIAL_USERS[0].id,
+            activityLogs: Array.isArray(parsed.activityLogs) ? parsed.activityLogs : [],
+            currentUserId: parsed.currentUserId ?? parsed.users[0].id,
           };
         }
       }
     } catch {
-      // Fall back to deterministic seed state
+      // Fall back to clean initialized workstation workspace
     }
   }
   return {
-    assets: INITIAL_ASSETS,
-    pms: INITIAL_PMS,
-    breakdowns: INITIAL_BREAKDOWNS,
-    calibrations: INITIAL_CALIBRATIONS,
-    contracts: INITIAL_CONTRACTS,
-    partOrders: INITIAL_PART_ORDERS,
-    manufacturerCalls: INITIAL_MANUFACTURER_CALLS,
-    users: INITIAL_USERS,
-    activityLogs: INITIAL_ACTIVITY_LOGS,
-    currentUserId: INITIAL_USERS[0].id,
+    assets: [],
+    pms: [],
+    breakdowns: [],
+    calibrations: [],
+    contracts: [],
+    partOrders: [],
+    manufacturerCalls: [],
+    users: [DEFAULT_CLEAN_ADMIN],
+    activityLogs: [],
+    currentUserId: DEFAULT_CLEAN_ADMIN.id,
   };
 }
 
@@ -198,7 +194,9 @@ const SECTION_TITLES: Record<NavSection, string> = {
 
 export default function App() {
   const [state, setState] = useState<PersistedState>(loadInitialState);
+  const [hospitalName, setHospitalName] = useState<string>(loadHospitalName);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [autoOpenRegister, setAutoOpenRegister] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [selectedAssetTab, setSelectedAssetTab] = useState<AssetDetailTab>('overview');
@@ -255,7 +253,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [confirmDialog, quickQrAsset, selectedAssetId, mobileMenuOpen]);
 
-  // Persist local demo state only when browsing signed out
+  // Persist local workstation state when operating offline/signed out
   useEffect(() => {
     if (cloudSession) return;
     try {
@@ -264,6 +262,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [state, cloudSession]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FACILITY_STORAGE_KEY, hospitalName);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hospitalName]);
 
   // Listen to Firebase Auth state & attach Firestore listeners ONLY when authenticated
   useEffect(() => {
@@ -411,7 +417,9 @@ export default function App() {
       ? state.users.find((u) => u.id === cloudSession.uid && u.active) ?? fallbackCloudUser
       : undefined) ??
     state.users[0] ??
-    INITIAL_USERS[0];
+    DEFAULT_CLEAN_ADMIN;
+
+  const todayISO = getTodayISO();
 
   const metrics = useMemo(
     () =>
@@ -421,9 +429,9 @@ export default function App() {
         state.breakdowns,
         state.calibrations,
         state.contracts,
-        TODAY_ISO,
+        todayISO,
       ),
-    [state.assets, state.pms, state.breakdowns, state.calibrations, state.contracts],
+    [state.assets, state.pms, state.breakdowns, state.calibrations, state.contracts, todayISO],
   );
 
   const selectedAsset = useMemo(
@@ -443,6 +451,18 @@ export default function App() {
     setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
   };
 
+  const handleUpdateHospitalName = (nextName: string) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    setHospitalName(trimmed);
+    notify('success', 'Facility Profile Updated', trimmed);
+  };
+
+  const handleRegisterFirstEquipment = () => {
+    setActiveSection('assets');
+    setAutoOpenRegister(true);
+  };
+
   const handleSignInGoogle = async () => {
     setAuthBusy(true);
     setAuthNotice(null);
@@ -451,7 +471,7 @@ export default function App() {
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthNotice('Google sign-in was cancelled. You can continue previewing local data or sign in again.');
+        setAuthNotice('Google sign-in was cancelled. Records continue saving locally on this workstation.');
       } else {
         setAuthNotice(
           err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
@@ -1088,6 +1108,9 @@ export default function App() {
               ? backup.collections.users
               : prev.users,
         }));
+        if (backup.hospitalName?.trim()) {
+          setHospitalName(backup.hospitalName.trim());
+        }
         notify(
           'success',
           'Database Backup Applied',
@@ -1097,6 +1120,60 @@ export default function App() {
           void cloudRestoreBackupBatch(backup.collections, existingIds, cloudSession.uid).catch(
             reportAsyncCloudError,
           );
+        }
+      },
+    });
+  };
+
+  const handleClearWorkspaceData = () => {
+    const totalRecords =
+      state.assets.length +
+      state.pms.length +
+      state.breakdowns.length +
+      state.calibrations.length +
+      state.contracts.length +
+      state.partOrders.length +
+      state.manufacturerCalls.length +
+      state.activityLogs.length;
+
+    if (totalRecords === 0) {
+      notify('info', 'Workspace Already Clean', 'There are zero operational records to clear.');
+      return;
+    }
+
+    setConfirmDialog({
+      title: 'Clear All Operational Workspace Records?',
+      message: `Permanently remove ${state.assets.length} equipment assets, ${state.pms.length} PM schedules, ${state.breakdowns.length} breakdown tickets, ${state.calibrations.length} calibration logs, ${state.contracts.length} contracts, and audit history. Your hospital profile and staff roster will be preserved.`,
+      confirmLabel: 'Clear Workspace Records',
+      tone: 'danger',
+      onConfirm: () => {
+        const snapshotIds = {
+          assetIds: state.assets.map((a) => a.id),
+          pmIds: state.pms.map((p) => p.id),
+          breakdownIds: state.breakdowns.map((b) => b.id),
+          calibrationIds: state.calibrations.map((c) => c.id),
+          contractIds: state.contracts.map((c) => c.id),
+          partOrderIds: state.partOrders.map((o) => o.id),
+          callIds: state.manufacturerCalls.map((c) => c.id),
+          logIds: state.activityLogs.map((l) => l.id),
+        };
+
+        setState((prev) => ({
+          ...prev,
+          assets: [],
+          pms: [],
+          breakdowns: [],
+          calibrations: [],
+          contracts: [],
+          partOrders: [],
+          manufacturerCalls: [],
+          activityLogs: [],
+        }));
+        setSelectedAssetId(null);
+        setQuickQrAsset(null);
+        notify('info', 'Workspace Records Cleared', `${hospitalName} is ready for fresh records.`);
+        if (cloudSession?.isAdmin) {
+          void cloudClearWorkspaceData(snapshotIds).catch(reportAsyncCloudError);
         }
       },
     });
@@ -1317,14 +1394,12 @@ export default function App() {
       <Sidebar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
+        hospitalName={hospitalName}
         currentUser={currentUser}
-        users={state.users}
-        onSwitchUser={handleSwitchUser}
         openAlertsCount={metrics.openBreakdownsCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         isCloudAuthenticated={Boolean(cloudSession)}
-        isCloudAdmin={Boolean(cloudSession?.isAdmin)}
         cloudEmail={cloudSession?.email ?? null}
         authBusy={authBusy}
         onSignInGoogle={handleSignInGoogle}
@@ -1419,28 +1494,6 @@ export default function App() {
             selectedAsset || quickQrAsset ? 'no-print' : ''
           }`}
         >
-          {/* Non-blocking Cloud Backend Status / Sign-In Notice */}
-          {authReady && !cloudSession && (
-            <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-              <div className="flex items-start sm:items-center gap-2.5 text-xs text-slate-600 min-w-0">
-                <Cloud className="h-4 w-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
-                <span>
-                  <strong className="font-semibold text-slate-900">Local Demo Mode:</strong>{' '}
-                  Browsing local sample equipment records. Sign in with Google to synchronize live CMMS data with Cloud Firestore.
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleSignInGoogle}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-teal-700 rounded-md hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                {authBusy ? 'Signing in...' : 'Connect Cloud Database'}
-              </button>
-            </div>
-          )}
-
           {authNotice && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-900 no-print">
               <span>{authNotice}</span>
@@ -1466,6 +1519,12 @@ export default function App() {
               partOrders={state.partOrders}
               users={state.users}
               userRole={currentUser.role}
+              hospitalName={hospitalName}
+              onUpdateHospitalName={handleUpdateHospitalName}
+              onRegisterFirstEquipment={handleRegisterFirstEquipment}
+              isCloudAuthenticated={Boolean(cloudSession)}
+              onSignInGoogle={handleSignInGoogle}
+              authBusy={authBusy}
               onReassignPM={handleReassignPM}
               onReassignBreakdown={handleReassignBreakdown}
               onNavigate={setActiveSection}
@@ -1492,6 +1551,8 @@ export default function App() {
               onDeleteAsset={handleDeleteAsset}
               onSelectAsset={(id) => openAssetModal(id, 'overview')}
               onOpenQR={setQuickQrAsset}
+              autoOpenRegister={autoOpenRegister}
+              onConsumedAutoOpenRegister={() => setAutoOpenRegister(false)}
             />
           )}
 
@@ -1596,6 +1657,7 @@ export default function App() {
               contracts={state.contracts}
               activityLogs={state.activityLogs}
               userRole={currentUser.role}
+              hospitalName={hospitalName}
             />
           )}
 
@@ -1612,6 +1674,9 @@ export default function App() {
               users={state.users}
               currentUser={currentUser}
               userRole={currentUser.role}
+              hospitalName={hospitalName}
+              onUpdateHospitalName={handleUpdateHospitalName}
+              onClearWorkspaceData={handleClearWorkspaceData}
               isCloudAuthenticated={Boolean(cloudSession)}
               cloudEmail={cloudSession?.email ?? null}
               onSelectAsset={(id) => openAssetModal(id, 'overview')}
@@ -1625,6 +1690,7 @@ export default function App() {
             <UsersView
               users={state.users}
               currentUser={currentUser}
+              isCloudAuthenticated={Boolean(cloudSession)}
               onSwitchUser={handleSwitchUser}
               onAddUser={handleAddUser}
               onToggleUserActive={handleToggleUserActive}
@@ -1707,7 +1773,8 @@ export default function App() {
               activityLogs: state.activityLogs,
               users: state.users,
             },
-            storageMode: cloudSession ? 'Cloud Firestore' : 'Local Browser Storage',
+            storageMode: cloudSession ? 'Cloud Firestore' : 'Local Workstation Database',
+            hospitalName,
             exportedBy: currentUser.name,
           });
           const fileName = exportDatabaseBackupJson(payload);

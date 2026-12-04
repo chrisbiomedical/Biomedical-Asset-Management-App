@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
-import { DEPARTMENTS, TODAY_ISO } from '../data/mockData';
+import { DEPARTMENTS, getTodayISO } from '../data/mockData';
 import type {
   ActivityLogEntry,
   Asset,
@@ -39,6 +39,7 @@ interface ReportsViewProps {
   contracts: ServiceContract[];
   activityLogs: ActivityLogEntry[];
   userRole: UserRole;
+  hospitalName?: string;
 }
 
 type ReportType =
@@ -69,7 +70,9 @@ export function ReportsView({
   contracts,
   activityLogs,
   userRole,
+  hospitalName,
 }: ReportsViewProps) {
+  const todayISO = getTodayISO();
   const [reportType, setReportType] = useState<ReportType>('inventory');
   const [departmentFilter, setDepartmentFilter] = useState('All');
   const [selectedMachineId, setSelectedMachineId] = useState(assets[0]?.id ?? '');
@@ -88,7 +91,7 @@ export function ReportsView({
     breakdowns,
     calibrations,
     contracts,
-    referenceDate: TODAY_ISO,
+    referenceDate: todayISO,
   });
   const resolvedPdfSegments = resolveComprehensiveReportSections(pdfSegments);
 
@@ -167,7 +170,7 @@ export function ReportsView({
       department: p.department,
       activityType: 'Preventive Maintenance' as const,
       engineer: p.assignedEngineer,
-      outcome: derivePMStatus(p, TODAY_ISO),
+      outcome: derivePMStatus(p, todayISO),
       notes: p.remarks,
     })),
     ...filteredBreakdowns.map((b) => ({
@@ -193,7 +196,7 @@ export function ReportsView({
   ].sort((a, b) => b.date.localeCompare(a.date));
 
   const handleExportExcel = () => {
-    const stamp = TODAY_ISO;
+    const stamp = todayISO;
     if (reportType === 'machine' && machineSummary) {
       exportMachineWorkReportExcel({
         asset: machineSummary.asset,
@@ -222,7 +225,7 @@ export function ReportsView({
               purchaseCost: r.purchaseCost,
               purchaseDate: r.purchaseDate,
               expectedLifecycleYears: resolveAssetLifecycleYears(r),
-              referenceDate: TODAY_ISO,
+              referenceDate: todayISO,
             }).remainingValue,
         },
         { header: 'Warranty End', accessor: (r) => r.warrantyEnd },
@@ -238,7 +241,7 @@ export function ReportsView({
         { header: 'Scheduled Date', accessor: (r) => r.scheduledDate },
         { header: 'Completed Date', accessor: (r) => r.completedDate ?? '' },
         { header: 'Assigned Engineer', accessor: (r) => r.assignedEngineer },
-        { header: 'Status', accessor: (r) => derivePMStatus(r, TODAY_ISO) },
+        { header: 'Status', accessor: (r) => derivePMStatus(r, todayISO) },
         { header: 'Remarks', accessor: (r) => r.remarks },
       ];
       exportToExcel(filteredPms, cols, 'PM Schedule', `BioTrack_PM_${stamp}`);
@@ -280,7 +283,7 @@ export function ReportsView({
         { header: 'Start Date', accessor: (r) => r.startDate },
         { header: 'End Date', accessor: (r) => r.endDate },
         { header: 'Annual Cost ($)', accessor: (r) => r.annualCost },
-        { header: 'Status', accessor: (r) => deriveContractStatus(r, TODAY_ISO).status },
+        { header: 'Status', accessor: (r) => deriveContractStatus(r, todayISO).status },
       ];
       exportToExcel(filteredContracts, cols, 'Contracts', `BioTrack_Contracts_${stamp}`);
     } else {
@@ -299,7 +302,7 @@ export function ReportsView({
   };
 
   const handleExportCsv = () => {
-    const stamp = TODAY_ISO;
+    const stamp = todayISO;
     if (reportType === 'machine' && machineSummary) {
       exportToCsv(
         machineSummary.activityLogs,
@@ -335,7 +338,7 @@ export function ReportsView({
           { header: 'Equipment Name', accessor: (r) => r.assetName },
           { header: 'Scheduled Date', accessor: (r) => r.scheduledDate },
           { header: 'Engineer', accessor: (r) => r.assignedEngineer },
-          { header: 'Status', accessor: (r) => derivePMStatus(r, TODAY_ISO) },
+          { header: 'Status', accessor: (r) => derivePMStatus(r, todayISO) },
         ],
         `BioTrack_PM_${stamp}`,
       );
@@ -370,7 +373,7 @@ export function ReportsView({
           { header: 'Asset ID', accessor: (r) => r.assetCode },
           { header: 'Type', accessor: (r) => r.contractType },
           { header: 'End Date', accessor: (r) => r.endDate },
-          { header: 'Status', accessor: (r) => deriveContractStatus(r, TODAY_ISO).status },
+          { header: 'Status', accessor: (r) => deriveContractStatus(r, todayISO).status },
         ],
         `BioTrack_Contracts_${stamp}`,
       );
@@ -624,10 +627,12 @@ export function ReportsView({
           <div>
             <h2 className="text-base font-semibold text-slate-900">{reportTitles[reportType]}</h2>
             <p className="text-xs text-slate-500">
-              Department Scope: {departmentFilter} · Generated {TODAY_ISO}
+              Department Scope: {departmentFilter} · Generated {todayISO}
             </p>
           </div>
-          <span className="font-mono text-xs text-slate-500">BioTrack Clinical Engineering</span>
+          <span className="font-mono text-xs text-slate-500">
+            {hospitalName?.trim() || 'BioTrack Clinical Engineering'}
+          </span>
         </div>
 
         <div className="overflow-x-auto">
@@ -652,7 +657,7 @@ export function ReportsView({
                     purchaseCost: a.purchaseCost,
                     purchaseDate: a.purchaseDate,
                     expectedLifecycleYears: resolveAssetLifecycleYears(a),
-                    referenceDate: TODAY_ISO,
+                    referenceDate: todayISO,
                   });
                   return (
                   <tr key={a.id}>
@@ -700,7 +705,7 @@ export function ReportsView({
                     <td className="py-2.5 px-4 font-mono tabular-nums">{p.scheduledDate}</td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">{p.completedDate ?? '—'}</td>
                     <td className="py-2.5 px-4 text-slate-700">{p.assignedEngineer}</td>
-                    <td className="py-2.5 px-4 font-medium">{derivePMStatus(p, TODAY_ISO)}</td>
+                    <td className="py-2.5 px-4 font-medium">{derivePMStatus(p, todayISO)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -790,7 +795,7 @@ export function ReportsView({
                     <td className="py-2.5 px-4 text-slate-600">{c.vendor}</td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">{c.endDate}</td>
                     <td className="py-2.5 px-4 font-medium">
-                      {deriveContractStatus(c, TODAY_ISO).status}
+                      {deriveContractStatus(c, todayISO).status}
                     </td>
                   </tr>
                 ))}
@@ -825,6 +830,12 @@ export function ReportsView({
                 ))}
               </tbody>
             </table>
+          )}
+
+          {reportType === 'machine' && !machineSummary && (
+            <div className="py-12 px-4 text-center text-sm text-slate-500">
+              No equipment registered yet. Register medical equipment first to view an individual machine work report.
+            </div>
           )}
 
           {reportType === 'machine' && machineSummary && (
@@ -881,7 +892,7 @@ export function ReportsView({
                           </td>
                           <td className="py-2 px-3">{p.frequency} PM</td>
                           <td className="py-2 px-3">{p.assignedEngineer}</td>
-                          <td className="py-2 px-3 font-medium">{derivePMStatus(p, TODAY_ISO)}</td>
+                          <td className="py-2 px-3 font-medium">{derivePMStatus(p, todayISO)}</td>
                           <td className="py-2 px-3 text-slate-600">{p.remarks}</td>
                         </tr>
                       ))}

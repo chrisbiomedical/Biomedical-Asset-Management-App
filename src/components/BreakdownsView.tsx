@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, FileDown, PhoneCall, Search, Trash2, Wrench, X } from 'lucide-react';
-import { DEPARTMENTS, getManufacturerSupport, TODAY_ISO } from '../data/mockData';
+import { DEPARTMENTS, getManufacturerSupport, getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -62,8 +62,11 @@ export function BreakdownsView({
   const [editingTicket, setEditingTicket] = useState<BreakdownTicket | null>(null);
   const [lastResolvedTicketId, setLastResolvedTicketId] = useState<string | null>(null);
 
+  const todayISO = getTodayISO();
   const engineers = users.filter(
-    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Supervisor'),
+    (u) =>
+      u.active &&
+      (u.role === 'Biomedical Engineer' || u.role === 'Supervisor' || u.role === 'Administrator'),
   );
 
   // Report breakdown state
@@ -71,7 +74,7 @@ export function BreakdownsView({
   const [priority, setPriority] = useState<BreakdownPriority>('High');
   const [faultDescription, setFaultDescription] = useState('');
   const [assignedEngineer, setAssignedEngineer] = useState(
-    assets[0]?.assignedEngineer || engineers[0]?.name || 'Rohan Nair',
+    assets[0]?.assignedEngineer || engineers[0]?.name || 'Unassigned',
   );
 
   // Update / Resolve breakdown state
@@ -119,7 +122,7 @@ export function BreakdownsView({
       department: asset.department,
       location: asset.location,
       reportedBy: currentUser.name,
-      reportedDate: TODAY_ISO,
+      reportedDate: getTodayISO(),
       priority,
       faultDescription: faultDescription.trim(),
       assignedEngineer,
@@ -153,7 +156,7 @@ export function BreakdownsView({
       correctiveAction: correctiveAction.trim(),
       downtimeHours: Math.max(0, Number(downtimeHours) || 0),
       assignedEngineer: ticketEngineer,
-      resolvedDate: ticketStatus === 'Resolved' ? TODAY_ISO : undefined,
+      resolvedDate: ticketStatus === 'Resolved' ? getTodayISO() : undefined,
     });
     if (ticketStatus === 'Resolved') {
       setLastResolvedTicketId(resolvedId);
@@ -186,7 +189,7 @@ export function BreakdownsView({
                 exportBreakdownWorkReportExcel(
                   lastResolvedTicket,
                   assets.find((a) => a.id === lastResolvedTicket.assetId),
-                  TODAY_ISO,
+                  todayISO,
                 )
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap"
@@ -315,9 +318,11 @@ export function BreakdownsView({
             onClick={() => {
               const firstAsset = assets[0];
               setAssetId(firstAsset?.id ?? '');
-              if (firstAsset?.assignedEngineer) {
-                setAssignedEngineer(firstAsset.assignedEngineer);
-              }
+              setAssignedEngineer(
+                firstAsset?.assignedEngineer || engineers[0]?.name || 'Unassigned',
+              );
+              setPriority('High');
+              setFaultDescription('');
               setReportOpen(true);
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
@@ -396,7 +401,7 @@ export function BreakdownsView({
                         {ticket.status === 'Resolved' && canExport && (
                           <button
                             type="button"
-                            onClick={() => exportBreakdownWorkReportExcel(ticket, asset, TODAY_ISO)}
+                            onClick={() => exportBreakdownWorkReportExcel(ticket, asset, todayISO)}
                             aria-label={`Download work report for ${ticket.ticketNumber}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100"
                           >
@@ -489,12 +494,16 @@ export function BreakdownsView({
                 <select
                   id="bd-asset"
                   value={assetId}
+                  disabled={assets.length === 0}
                   onChange={(e) => handleAssetChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
+                  {assets.length === 0 && (
+                    <option value="">No registered equipment yet</option>
+                  )}
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.assetCode} — {a.name} ({a.department} · {a.assignedEngineer})
+                      {a.assetCode} — {a.name} ({a.department} · {a.assignedEngineer || 'Unassigned'})
                     </option>
                   ))}
                 </select>

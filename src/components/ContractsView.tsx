@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { TODAY_ISO } from '../data/mockData';
+import { getTodayISO } from '../data/mockData';
 import type { Asset, ContractType, ServiceContract, UserRole } from '../types/biotrack';
 import {
   addMonthsISO,
@@ -35,12 +35,13 @@ export function ContractsView({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingContract, setEditingContract] = useState<ServiceContract | null>(null);
 
+  const todayISO = getTodayISO();
   const [assetId, setAssetId] = useState(assets[0]?.id ?? '');
   const [contractType, setContractType] = useState<ContractType>('AMC');
   const [vendor, setVendor] = useState('');
   const [contractNumber, setContractNumber] = useState('');
-  const [startDate, setStartDate] = useState(TODAY_ISO);
-  const [endDate, setEndDate] = useState(addMonthsISO(TODAY_ISO, 12));
+  const [startDate, setStartDate] = useState(todayISO);
+  const [endDate, setEndDate] = useState(addMonthsISO(todayISO, 12));
   const [annualCost, setAnnualCost] = useState('3500');
   const [coverageDetails, setCoverageDetails] = useState('');
   const [contactPhone, setContactPhone] = useState('+1 (800) 555-0199');
@@ -50,7 +51,7 @@ export function ContractsView({
 
   const enriched = contracts.map((c) => ({
     ...c,
-    derived: deriveContractStatus(c, TODAY_ISO),
+    derived: deriveContractStatus(c, todayISO),
   }));
 
   const counts: Record<ContractTab, number> = {
@@ -60,19 +61,20 @@ export function ContractsView({
     Active: enriched.filter((c) => c.derived.status === 'Active').length,
   };
 
-  const filtered = filterContracts(contracts, query, tab, TODAY_ISO);
+  const filtered = filterContracts(contracts, query, tab, todayISO);
   const activeAnnualSpend = enriched
     .filter((c) => c.derived.status !== 'Expired')
     .reduce((sum, c) => sum + (c.annualCost || 0), 0);
 
   const openAddModal = () => {
+    const today = getTodayISO();
     setEditingContract(null);
     setAssetId(assets[0]?.id ?? '');
     setContractType('AMC');
     setVendor('');
     setContractNumber('');
-    setStartDate(TODAY_ISO);
-    setEndDate(addMonthsISO(TODAY_ISO, 12));
+    setStartDate(today);
+    setEndDate(addMonthsISO(today, 12));
     setAnnualCost('3500');
     setCoverageDetails('');
     setContactPhone('+1 (800) 555-0199');
@@ -335,10 +337,13 @@ export function ContractsView({
                 <select
                   id="ctr-asset"
                   value={assetId}
-                  disabled={Boolean(editingContract)}
+                  disabled={Boolean(editingContract) || assets.length === 0}
                   onChange={(e) => setAssetId(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
+                  {assets.length === 0 && (
+                    <option value="">No registered equipment yet</option>
+                  )}
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.assetCode} — {a.name}

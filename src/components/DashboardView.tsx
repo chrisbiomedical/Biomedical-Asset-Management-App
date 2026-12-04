@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowRight, QrCode, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, Building2, Cloud, FileSpreadsheet, Plus, QrCode, Users, X } from 'lucide-react';
 import {
   Bar,
   CartesianGrid,
@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { TODAY_ISO } from '../data/mockData';
+import { getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -48,6 +48,12 @@ interface DashboardViewProps {
   partOrders?: PartOrder[];
   users?: BioTrackUser[];
   userRole?: UserRole;
+  hospitalName?: string;
+  onUpdateHospitalName?: (name: string) => void;
+  onRegisterFirstEquipment?: () => void;
+  isCloudAuthenticated?: boolean;
+  onSignInGoogle?: () => void;
+  authBusy?: boolean;
   onReassignPM?: (pmId: string, engineerName: string) => void;
   onReassignBreakdown?: (ticketId: string, engineerName: string) => void;
   onNavigate: (section: NavSection) => void;
@@ -119,6 +125,12 @@ export function DashboardView({
   partOrders = [],
   users = [],
   userRole = 'Administrator',
+  hospitalName = 'BioTrack Clinical Engineering',
+  onUpdateHospitalName,
+  onRegisterFirstEquipment,
+  isCloudAuthenticated = false,
+  onSignInGoogle,
+  authBusy = false,
   onReassignPM,
   onReassignBreakdown,
   onNavigate,
@@ -126,21 +138,28 @@ export function DashboardView({
   onSelectAssetTab,
   onOpenQuickQR,
 }: DashboardViewProps) {
+  const todayISO = getTodayISO();
   const [trendMonths, setTrendMonths] = useState<3 | 6>(6);
   const [complianceFilter, setComplianceFilter] = useState<
     'All' | 'Expired' | 'Safety Certification' | 'Calibration Deadline'
   >('All');
   const [showAllCompliance, setShowAllCompliance] = useState(false);
   const [reassignEngineerId, setReassignEngineerId] = useState<string | null>(null);
-  const overduePms = pms.filter((pm) => derivePMStatus(pm, TODAY_ISO) === 'Overdue');
+  const [facilityDraft, setFacilityDraft] = useState(hospitalName);
+
+  useEffect(() => {
+    setFacilityDraft(hospitalName);
+  }, [hospitalName]);
+
+  const overduePms = pms.filter((pm) => derivePMStatus(pm, todayISO) === 'Overdue');
   const openBreakdowns = breakdowns.filter((b) => b.status !== 'Resolved');
   const calibrationAlerts = assets.filter(
-    (a) => deriveCalibrationStatus(a.nextCalibrationDate, TODAY_ISO).status !== 'Compliant',
+    (a) => deriveCalibrationStatus(a.nextCalibrationDate, todayISO).status !== 'Compliant',
   );
   const contractAlerts = contracts.filter(
-    (c) => deriveContractStatus(c, TODAY_ISO).status !== 'Active',
+    (c) => deriveContractStatus(c, todayISO).status !== 'Active',
   );
-  const complianceAlerts = computeComplianceAlerts(assets, TODAY_ISO);
+  const complianceAlerts = computeComplianceAlerts(assets, todayISO);
   const expiredComplianceCount = complianceAlerts.filter((a) => a.severity === 'Expired').length;
   const dueSoonComplianceCount = complianceAlerts.filter((a) => a.severity === 'Due Soon').length;
   const filteredComplianceAlerts = complianceAlerts.filter((alert) => {
@@ -176,7 +195,7 @@ export function DashboardView({
   );
   const fleetAvgDowntime =
     totalActiveAssets > 0 ? (totalRecordedDowntime / totalActiveAssets).toFixed(1) : '0.0';
-  const engineerCapacity = computeEngineerCapacity(users, assets, pms, breakdowns, TODAY_ISO);
+  const engineerCapacity = computeEngineerCapacity(users, assets, pms, breakdowns, todayISO);
   const maxEngineerWorkload = engineerCapacity.reduce(
     (max, e) => Math.max(max, e.totalActiveWorkload),
     0,
@@ -184,7 +203,9 @@ export function DashboardView({
   const totalCapacityTickets = engineerCapacity.reduce((sum, e) => sum + e.openTicketsCount, 0);
   const totalCapacityUpcomingPms = engineerCapacity.reduce((sum, e) => sum + e.upcomingPmCount, 0);
   const totalCapacityOverduePms = engineerCapacity.reduce((sum, e) => sum + e.overduePmCount, 0);
-  const activeEngineers = users.filter((u) => u.active && u.role === 'Biomedical Engineer');
+  const activeEngineers = users.filter(
+    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Administrator'),
+  );
   const canReassignTasks = hasPermission(userRole, 'assign_engineer');
   const selectedCapacityEngineer =
     engineerCapacity.find((e) => e.engineerId === reassignEngineerId) ?? null;
@@ -193,7 +214,7 @@ export function DashboardView({
     pms,
     breakdowns,
     partOrders,
-    TODAY_ISO,
+    todayISO,
     trendMonths,
   );
   const periodTotalCost = monthlyTrends.reduce((sum, m) => sum + m.totalMaintenanceCost, 0);
@@ -205,8 +226,106 @@ export function DashboardView({
       ? 0
       : Math.round((metrics.operationalAssets / metrics.totalAssets) * 100);
 
+  const handleSaveFacility = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = facilityDraft.trim();
+    if (!cleaned || !onUpdateHospitalName) return;
+    onUpdateHospitalName(cleaned);
+  };
+
   return (
     <div className="space-y-6">
+      {assets.length === 0 && (
+        <section
+          aria-labelledby="hospital-workspace-setup-heading"
+          className="bg-white border border-slate-200 rounded-lg p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5 max-w-2xl">
+              <div className="h-10 w-10 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center shrink-0">
+                <Building2 className="h-5 w-5 text-teal-700" aria-hidden="true" />
+              </div>
+              <div>
+                <h2
+                  id="hospital-workspace-setup-heading"
+                  className="font-display text-base font-bold text-slate-900"
+                >
+                  Hospital Biomedical Workspace Ready
+                </h2>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Configure your facility name and onboard medical equipment to begin tracking preventive maintenance, breakdown tickets, calibration certificates, and service contracts.
+                </p>
+              </div>
+            </div>
+
+            {onUpdateHospitalName && (
+              <form
+                onSubmit={handleSaveFacility}
+                className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0"
+              >
+                <label htmlFor="dashboard-facility-name" className="sr-only">
+                  Hospital or Facility Name
+                </label>
+                <input
+                  id="dashboard-facility-name"
+                  type="text"
+                  value={facilityDraft}
+                  onChange={(e) => setFacilityDraft(e.target.value)}
+                  placeholder="Enter hospital or clinic name..."
+                  className="w-full sm:w-64 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg focus:border-teal-700 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 whitespace-nowrap"
+                >
+                  Save Facility
+                </button>
+              </form>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() =>
+                onRegisterFirstEquipment ? onRegisterFirstEquipment() : onNavigate('assets')
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Register First Equipment
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('audit')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              Import Equipment CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('users')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Users className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              Manage Biomedical Team
+            </button>
+            {!isCloudAuthenticated && onSignInGoogle && (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={onSignInGoogle}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Cloud className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                {authBusy ? 'Connecting...' : 'Enable Cloud Sync'}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* KPI Summary Strip */}
       <section aria-label="Key biomedical fleet metrics" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -702,7 +821,7 @@ export function DashboardView({
             ))}
 
             {calibrationAlerts.slice(0, 2).map((asset) => {
-              const cal = deriveCalibrationStatus(asset.nextCalibrationDate, TODAY_ISO);
+              const cal = deriveCalibrationStatus(asset.nextCalibrationDate, todayISO);
               return (
                 <div
                   key={`cal-alert-${asset.id}`}
@@ -744,7 +863,7 @@ export function DashboardView({
             })}
 
             {contractAlerts.slice(0, 2).map((ctr) => {
-              const st = deriveContractStatus(ctr, TODAY_ISO);
+              const st = deriveContractStatus(ctr, todayISO);
               return (
                 <div
                   key={`ctr-alert-${ctr.id}`}
@@ -812,34 +931,35 @@ export function DashboardView({
           </div>
 
           <div className="p-5 space-y-4">
-            {metrics.departmentDistribution.map((dept) => {
-              const opWidth = dept.total === 0 ? 0 : Math.round((dept.operational / dept.total) * 100);
-              const issueWidth = 100 - opWidth;
-              return (
-                <div key={dept.department} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-800">{dept.department}</span>
-                    <span className="font-mono text-slate-500 tabular-nums">
-                      {dept.operational}/{dept.total} operational
-                    </span>
+            {metrics.departmentDistribution.length === 0 ? (
+              <p className="py-6 text-center text-sm text-slate-500">
+                Register medical equipment to view readiness distribution by department.
+              </p>
+            ) : (
+              metrics.departmentDistribution.map((dept) => {
+                const opWidth =
+                  dept.total === 0 ? 0 : Math.round((dept.operational / dept.total) * 100);
+                const issueWidth = 100 - opWidth;
+                return (
+                  <div key={dept.department} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-800">{dept.department}</span>
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {dept.operational}/{dept.total} operational
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                      {opWidth > 0 && (
+                        <div className="h-full bg-teal-700" style={{ width: `${opWidth}%` }} />
+                      )}
+                      {issueWidth > 0 && (
+                        <div className="h-full bg-amber-500" style={{ width: `${issueWidth}%` }} />
+                      )}
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
-                    {opWidth > 0 && (
-                      <div
-                        className="h-full bg-teal-700"
-                        style={{ width: `${opWidth}%` }}
-                      />
-                    )}
-                    {issueWidth > 0 && (
-                      <div
-                        className="h-full bg-amber-500"
-                        style={{ width: `${issueWidth}%` }}
-                      />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
 
             <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
               <div className="flex items-center gap-4">
@@ -1215,6 +1335,13 @@ export function DashboardView({
                   </tr>
                 );
               })}
+              {breakdowns.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-sm text-slate-500">
+                    No breakdown or service tickets logged yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -1333,7 +1460,7 @@ export function DashboardView({
                       </h3>
                       <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
                         {selectedCapacityEngineer.pendingPms.map((pm) => {
-                          const effectiveStatus = derivePMStatus(pm, TODAY_ISO);
+                          const effectiveStatus = derivePMStatus(pm, todayISO);
                           return (
                             <div
                               key={pm.id}

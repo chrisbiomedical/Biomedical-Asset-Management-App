@@ -11,7 +11,23 @@ import type {
   ServiceContract,
 } from '../types/biotrack';
 
-export const TODAY_ISO = '2026-11-19';
+export function getTodayISO(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export const TODAY_ISO = getTodayISO();
+
+export const DEFAULT_HOSPITAL_NAME = 'BioTrack Clinical Engineering';
+
+export const DEFAULT_CLEAN_ADMIN: BioTrackUser = {
+  id: 'usr-admin-1',
+  name: 'Biomedical Administrator',
+  email: 'admin@hospital.local',
+  role: 'Administrator',
+  department: 'Biomedical Engineering',
+  specialty: 'Clinical Engineering Lead',
+  active: true,
+};
 
 export const DEPARTMENTS = [
   'ICU',

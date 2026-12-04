@@ -2085,16 +2085,18 @@ export function filterActivityLogs(
 
 export function buildDatabaseBackupPayload(params: {
   collections: BioTrackBackupCollections;
-  storageMode: 'Cloud Firestore' | 'Local Browser Storage';
+  storageMode: 'Cloud Firestore' | 'Local Workstation Database' | 'Local Browser Storage';
   exportedBy: string;
+  hospitalName?: string;
   exportedAt?: string;
 }): BioTrackDatabaseBackup {
-  const { collections, storageMode, exportedBy } = params;
+  const { collections, storageMode, exportedBy, hospitalName } = params;
   const exportedAt = params.exportedAt ?? new Date().toISOString();
   return {
     version: 1,
     app: 'BioTrack',
     orgId: 'biotrack-main',
+    ...(hospitalName ? { hospitalName } : {}),
     exportedAt,
     storageMode,
     exportedBy,
@@ -2149,7 +2151,13 @@ export function parseDatabaseBackupPayload(rawJson: string): BioTrackDatabaseBac
 
   return buildDatabaseBackupPayload({
     collections: normalizedCollections,
-    storageMode: candidate.storageMode === 'Cloud Firestore' ? 'Cloud Firestore' : 'Local Browser Storage',
+    hospitalName: typeof candidate.hospitalName === 'string' ? candidate.hospitalName : undefined,
+    storageMode:
+      candidate.storageMode === 'Cloud Firestore'
+        ? 'Cloud Firestore'
+        : candidate.storageMode === 'Local Browser Storage'
+          ? 'Local Browser Storage'
+          : 'Local Workstation Database',
     exportedBy: typeof candidate.exportedBy === 'string' && candidate.exportedBy.trim() ? candidate.exportedBy : 'Imported Backup',
     exportedAt: typeof candidate.exportedAt === 'string' ? candidate.exportedAt : new Date().toISOString(),
   });
@@ -2324,7 +2332,7 @@ export function parseAssetsCsvImport(
       serialNumber,
       department: get(idxDept) || 'ICU',
       location: get(idxLoc) || 'Main Wing Bay 1',
-      assignedEngineer: get(idxEng) || defaultEngineer || 'Rohan Nair',
+      assignedEngineer: get(idxEng) || defaultEngineer || 'Unassigned',
       purchaseDate,
       purchaseCost,
       expectedLifecycleYears,

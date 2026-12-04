@@ -9,28 +9,26 @@ import {
   FileBarChart2,
   FileCheck2,
   Gauge,
+  HardDrive,
   LayoutDashboard,
   LogIn,
   LogOut,
   MapPinned,
   Package,
-  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
-import type { BioTrackUser, NavSection, UserRole } from '../types/biotrack';
+import type { BioTrackUser, NavSection } from '../types/biotrack';
 
 interface SidebarProps {
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
+  hospitalName?: string;
   currentUser: BioTrackUser;
-  users: BioTrackUser[];
-  onSwitchUser: (userId: string) => void;
   openAlertsCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   isCloudAuthenticated: boolean;
-  isCloudAdmin: boolean;
   cloudEmail?: string | null;
   authBusy?: boolean;
   onSignInGoogle: () => void;
@@ -58,24 +56,15 @@ const NAV_ITEMS: Array<{
   { id: 'users', label: 'User Management', icon: Users },
 ];
 
-const ROLE_SHORT_DESC: Record<UserRole, string> = {
-  Administrator: 'Full system access',
-  'Biomedical Engineer': 'PM, repairs & calibration',
-  Supervisor: 'Approvals, contracts & audit',
-  'Department User': 'View assets & report faults',
-};
-
 export function Sidebar({
   activeSection,
   onSelectSection,
+  hospitalName = 'BioTrack Clinical Engineering',
   currentUser,
-  users,
-  onSwitchUser,
   openAlertsCount,
   mobileOpen,
   onCloseMobile,
   isCloudAuthenticated,
-  isCloudAdmin,
   cloudEmail,
   authBusy = false,
   onSignInGoogle,
@@ -91,8 +80,6 @@ export function Sidebar({
     .join('')
     .toUpperCase();
 
-  const canPreviewOtherRoles = !isCloudAuthenticated || isCloudAdmin;
-
   const content = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
       <div className="flex h-16 items-center justify-between px-5 border-b border-slate-200">
@@ -102,7 +89,7 @@ export function Sidebar({
             onSelectSection('dashboard');
             onCloseMobile();
           }}
-          className="flex items-center gap-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 rounded-md"
+          className="flex items-center gap-2.5 text-left min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 rounded-md"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-white shrink-0">
             <svg
@@ -116,9 +103,14 @@ export function Sidebar({
               <path d="M3 12h4l2.5-6 4 12 2.5-6H21" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            BioTrack
-          </span>
+          <div className="min-w-0">
+            <span className="block font-display text-base font-bold tracking-tight text-slate-900 leading-tight whitespace-nowrap">
+              BioTrack
+            </span>
+            <span className="block text-[11px] font-medium text-slate-500 truncate max-w-[145px]" title={hospitalName}>
+              {hospitalName}
+            </span>
+          </div>
         </button>
 
         <button
@@ -192,12 +184,16 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Cloud Authentication Control */}
+        {/* Database & Account Session */}
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-              <Cloud className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
-              {isCloudAuthenticated ? 'Cloud Sync Active' : 'Demo Preview Mode'}
+              {isCloudAuthenticated ? (
+                <Cloud className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+              ) : (
+                <HardDrive className="h-3.5 w-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+              )}
+              {isCloudAuthenticated ? 'Cloud Sync Active' : 'Local Workstation DB'}
             </span>
           </div>
           {isCloudAuthenticated ? (
@@ -218,44 +214,22 @@ export function Sidebar({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={onSignInGoogle}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
-            >
-              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-              {authBusy ? 'Connecting...' : 'Sign in with Google'}
-            </button>
+            <div className="space-y-2">
+              <p className="text-[11px] text-slate-500 leading-snug">
+                Records persist locally on this workstation. Sign in to enable multi-user Cloud Sync.
+              </p>
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={onSignInGoogle}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                {authBusy ? 'Connecting...' : 'Sign in with Google'}
+              </button>
+            </div>
           )}
         </div>
-
-        {canPreviewOtherRoles && (
-          <div>
-            <label
-              htmlFor="role-switcher-select"
-              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-              {isCloudAuthenticated ? 'Role Preview Context' : 'Active Role Session'}
-            </label>
-            <select
-              id="role-switcher-select"
-              value={currentUser.id}
-              onChange={(e) => onSwitchUser(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-700 focus:outline-none focus:ring-1 focus:ring-teal-700"
-            >
-              {users
-                .filter((u) => u.active)
-                .map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.role} — {user.name}
-                  </option>
-                ))}
-            </select>
-            <p className="mt-1 text-xs text-slate-500">{ROLE_SHORT_DESC[currentUser.role]}</p>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, FileDown, Package, PhoneCall, Printer, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { getManufacturerSupport, TODAY_ISO } from '../data/mockData';
+import { getManufacturerSupport, getTodayISO } from '../data/mockData';
 import type {
   ActivityActionType,
   ActivityLogEntry,
@@ -190,12 +190,13 @@ export function AssetDetailModal({
 
   if (!asset) return null;
 
+  const todayISO = getTodayISO();
   const canManageAssets = hasPermission(userRole, 'manage_assets');
   const canAssignEngineer = hasPermission(userRole, 'assign_engineer');
   const canOrderParts = hasPermission(userRole, 'order_parts');
   const canExport = hasPermission(userRole, 'export_reports');
   const assignableEngineers = users.filter(
-    (u) => u.active && u.role === 'Biomedical Engineer',
+    (u) => u.active && (u.role === 'Biomedical Engineer' || u.role === 'Administrator'),
   );
 
   const savedLifecycleYears = resolveAssetLifecycleYears(asset);
@@ -203,7 +204,7 @@ export function AssetDetailModal({
     purchaseCost: asset.purchaseCost,
     purchaseDate: asset.purchaseDate,
     expectedLifecycleYears: savedLifecycleYears,
-    referenceDate: TODAY_ISO,
+    referenceDate: todayISO,
   });
   const parsedCalcYears = Math.min(
     30,
@@ -217,7 +218,7 @@ export function AssetDetailModal({
     purchaseCost: asset.purchaseCost,
     purchaseDate: asset.purchaseDate,
     expectedLifecycleYears: parsedCalcYears,
-    referenceDate: TODAY_ISO,
+    referenceDate: todayISO,
     salvageRatePercent: parsedSalvagePercent,
   });
 
@@ -225,7 +226,7 @@ export function AssetDetailModal({
     asset.safetyCertificationName?.trim() || defaultSafetyCertificationForCategory(asset.category);
   const safetyCertState = deriveSafetyCertificationStatus(
     asset.safetyCertificationExpiry,
-    TODAY_ISO,
+    todayISO,
   );
 
   const assetPms = pms.filter((p) => p.assetId === asset.id);
@@ -278,7 +279,7 @@ export function AssetDetailModal({
       quantity: Math.max(1, Math.round(Number(quantity) || 1)),
       unitCost: Math.max(0, Number(unitCost) || 0),
       orderedBy: currentUser.name,
-      orderDate: TODAY_ISO,
+      orderDate: todayISO,
       expectedDeliveryDate: expectedDelivery,
       status: 'Ordered',
       notes: orderNotes.trim() || undefined,
@@ -300,7 +301,7 @@ export function AssetDetailModal({
       manufacturer: asset.manufacturer,
       supportPhone: support.supportPhone,
       calledBy: currentUser.name,
-      calledAt: `${TODAY_ISO} ${new Date().toISOString().slice(11, 16)}`,
+      calledAt: `${todayISO} ${new Date().toISOString().slice(11, 16)}`,
       reason: callReason.trim(),
       oemReferenceId: oemReferenceId.trim() || 'UNASSIGNED',
       outcomeNotes: outcomeNotes.trim(),
@@ -319,7 +320,7 @@ export function AssetDetailModal({
       calibrations: assetCals,
       contracts: assetContracts,
       activityLogs: assetAuditLogs,
-      generatedDate: TODAY_ISO,
+      generatedDate: todayISO,
     });
   };
 
@@ -712,7 +713,7 @@ export function AssetDetailModal({
               ) : (
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
                   {assetPms.map((pm) => {
-                    const effectiveStatus = derivePMStatus(pm, TODAY_ISO);
+                    const effectiveStatus = derivePMStatus(pm, todayISO);
                     return (
                       <div key={pm.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
@@ -739,7 +740,7 @@ export function AssetDetailModal({
                           {effectiveStatus === 'Completed' && canExport && (
                             <button
                               type="button"
-                              onClick={() => exportPMWorkReportExcel(pm, asset, TODAY_ISO)}
+                              onClick={() => exportPMWorkReportExcel(pm, asset, todayISO)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap"
                             >
                               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -778,7 +779,7 @@ export function AssetDetailModal({
                           {bd.status === 'Resolved' && canExport && (
                             <button
                               type="button"
-                              onClick={() => exportBreakdownWorkReportExcel(bd, asset, TODAY_ISO)}
+                              onClick={() => exportBreakdownWorkReportExcel(bd, asset, todayISO)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap"
                             >
                               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -841,7 +842,7 @@ export function AssetDetailModal({
                         {canExport && (
                           <button
                             type="button"
-                            onClick={() => exportCalibrationWorkReportExcel(cal, asset, TODAY_ISO)}
+                            onClick={() => exportCalibrationWorkReportExcel(cal, asset, todayISO)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap"
                           >
                             <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -863,7 +864,7 @@ export function AssetDetailModal({
               ) : (
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
                   {assetContracts.map((ctr) => {
-                    const st = deriveContractStatus(ctr, TODAY_ISO);
+                    const st = deriveContractStatus(ctr, todayISO);
                     return (
                       <div key={ctr.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-1">

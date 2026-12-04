@@ -470,8 +470,9 @@ export interface BioTrackDatabaseBackup {
   version: 1;
   app: 'BioTrack';
   orgId: 'biotrack-main';
+  hospitalName?: string;
   exportedAt: string;
-  storageMode: 'Cloud Firestore' | 'Local Browser Storage';
+  storageMode: 'Cloud Firestore' | 'Local Workstation Database' | 'Local Browser Storage';
   exportedBy: string;
   counts: {
     assets: number;

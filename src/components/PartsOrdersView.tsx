@@ -13,7 +13,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { getManufacturerSupport, TODAY_ISO } from '../data/mockData';
+import { getManufacturerSupport, getTodayISO } from '../data/mockData';
 import type {
   Asset,
   BioTrackUser,
@@ -76,6 +76,13 @@ export function PartsOrdersView({
   const [engineerFilter, setEngineerFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | PartOrderStatus>('All');
 
+  const todayISO = getTodayISO();
+  const defaultDeliveryISO = (() => {
+    const dt = new Date(`${todayISO}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() + 7);
+    return dt.toISOString().slice(0, 10);
+  })();
+
   // Order Spare Parts Modal
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [orderAssetId, setOrderAssetId] = useState(assets[0]?.id ?? '');
@@ -83,9 +90,7 @@ export function PartsOrdersView({
   const [partNumber, setPartNumber] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [unitCost, setUnitCost] = useState('250');
-  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState(
-    addMonthsISO(TODAY_ISO, 0).slice(0, 8) + '25',
-  );
+  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState(defaultDeliveryISO);
   const [orderNotes, setOrderNotes] = useState('');
 
   // Manufacturer Call Modal (Log / Edit)
@@ -125,13 +130,16 @@ export function PartsOrdersView({
     .reduce((sum, o) => sum + o.quantity * o.unitCost, 0);
 
   const openOrderModal = (preselectedAssetId?: string) => {
+    const today = getTodayISO();
+    const nextWeek = new Date(`${today}T00:00:00Z`);
+    nextWeek.setUTCDate(nextWeek.getUTCDate() + 7);
     const chosenId = preselectedAssetId ?? assets[0]?.id ?? '';
     setOrderAssetId(chosenId);
     setPartName('');
     setPartNumber('');
     setQuantity('1');
     setUnitCost('250');
-    setExpectedDeliveryDate('2026-11-24');
+    setExpectedDeliveryDate(nextWeek.toISOString().slice(0, 10));
     setOrderNotes('');
     setOrderModalOpen(true);
   };
@@ -157,7 +165,7 @@ export function PartsOrdersView({
       quantity: qty,
       unitCost: cost,
       orderedBy: currentUser.name,
-      orderDate: TODAY_ISO,
+      orderDate: getTodayISO(),
       expectedDeliveryDate,
       status: 'Ordered',
       notes: orderNotes.trim() || undefined,
@@ -211,7 +219,7 @@ export function PartsOrdersView({
       manufacturer: callModalAsset.manufacturer,
       supportPhone: callModalSupport.supportPhone,
       calledBy: currentUser.name,
-      calledAt: `${TODAY_ISO} ${new Date().toISOString().slice(11, 16)}`,
+      calledAt: `${getTodayISO()} ${new Date().toISOString().slice(11, 16)}`,
       reason: callReason.trim(),
       oemReferenceId: oemReferenceId.trim() || 'UNASSIGNED',
       outcomeNotes: outcomeNotes.trim(),
@@ -806,9 +814,13 @@ export function PartsOrdersView({
                 <select
                   id="po-asset"
                   value={orderAssetId}
+                  disabled={assets.length === 0}
                   onChange={(e) => setOrderAssetId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:border-teal-700 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
+                  {assets.length === 0 && (
+                    <option value="">No registered equipment yet</option>
+                  )}
                   {assets.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.assetCode} — {a.name} ({a.manufacturer})
