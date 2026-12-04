@@ -96,7 +96,16 @@ import {
   hasPermission,
   resolveBreakdownTransition,
 } from './utils/biotrackLogic';
-import { exportDatabaseBackupJson } from './utils/exporters';
+import {
+  detectServerCapabilities,
+  loadServerWorkstationDb,
+  readIndexedDbWorkspace,
+  saveBackupFileToWorkstation,
+  saveServerWorkstationDb,
+  writeIndexedDbWorkspace,
+  type ServerWorkstationCapabilities,
+  type WorkstationSnapshot,
+} from './services/localDatabase';
 
 const STORAGE_KEY = 'biotrack_cmms_workspace_v3';
 const FACILITY_STORAGE_KEY = 'biotrack_facility_settings_v1';
@@ -213,6 +222,14 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
+  const [serverCapabilities, setServerCapabilities] = useState<ServerWorkstationCapabilities>({
+    localDiskDb: false,
+    desktopPackage: true,
+    mode: 'unknown',
+  });
+  const [diskDbPath, setDiskDbPath] = useState<string | null>(null);
+  const localHydratedRef = useRef(false);
+  const diskSyncTimerRef = useRef<number | null>(null);
 
   const cloudRosterRef = useRef<{
     staffProfiles: BioTrackUser[];
@@ -224,9 +241,75 @@ export default function App() {
     setSelectedAssetId(assetId);
   };
 
-  // Validate Firestore server connectivity once on boot
+  // Validate Firestore server connectivity and detect standalone desktop capabilities once on boot
   useEffect(() => {
     void testConnection();
+    let cancelled = false;
+
+    const hydrateLocalPersistence = async () => {
+      const caps = await detectServerCapabilities();
+      if (cancelled) return;
+      setServerCapabilities(caps);
+
+      let hydratedSnapshot: WorkstationSnapshot | null = null;
+      if (caps.localDiskDb) {
+        const diskPayload = await loadServerWorkstationDb();
+        if (cancelled) return;
+        if (diskPayload?.dbPath) {
+          setDiskDbPath(diskPayload.dbPath);
+        }
+        if (diskPayload?.exists && diskPayload.workspace) {
+          hydratedSnapshot = diskPayload.workspace;
+        }
+      }
+
+      if (!hydratedSnapshot) {
+        const idbSnapshot = await readIndexedDbWorkspace();
+        if (cancelled) return;
+        if (idbSnapshot) {
+          // Prefer IndexedDB when localStorage is empty or has fewer records
+          const currentLocal = loadInitialState();
+          const currentCount =
+            currentLocal.assets.length +
+            currentLocal.pms.length +
+            currentLocal.breakdowns.length +
+            currentLocal.calibrations.length;
+          const idbCount =
+            idbSnapshot.assets.length +
+            idbSnapshot.pms.length +
+            idbSnapshot.breakdowns.length +
+            idbSnapshot.calibrations.length;
+          if (idbCount > currentCount) {
+            hydratedSnapshot = idbSnapshot;
+          }
+        }
+      }
+
+      localHydratedRef.current = true;
+      if (hydratedSnapshot && !auth.currentUser) {
+        setState({
+          assets: hydratedSnapshot.assets,
+          pms: hydratedSnapshot.pms,
+          breakdowns: hydratedSnapshot.breakdowns,
+          calibrations: hydratedSnapshot.calibrations,
+          contracts: hydratedSnapshot.contracts,
+          partOrders: hydratedSnapshot.partOrders,
+          manufacturerCalls: hydratedSnapshot.manufacturerCalls,
+          users: hydratedSnapshot.users,
+          activityLogs: hydratedSnapshot.activityLogs,
+          currentUserId: hydratedSnapshot.currentUserId,
+        });
+        if (hydratedSnapshot.hospitalName) {
+          setHospitalName(hydratedSnapshot.hospitalName);
+        }
+      }
+    };
+
+    void hydrateLocalPersistence();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Keyboard shortcut Cmd/Ctrl+K for Quick Find and Escape to close open overlays
@@ -253,15 +336,38 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [confirmDialog, quickQrAsset, selectedAssetId, mobileMenuOpen]);
 
-  // Persist local workstation state when operating offline/signed out
+  // Persist local workstation state to localStorage + IndexedDB + standalone disk DB when signed out
   useEffect(() => {
     if (cloudSession) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage quota errors (IndexedDB handles unlimited capacity)
     }
-  }, [state, cloudSession]);
+
+    if (!localHydratedRef.current) return;
+
+    const snapshot: WorkstationSnapshot = {
+      ...state,
+      hospitalName,
+    };
+    void writeIndexedDbWorkspace(snapshot);
+
+    if (serverCapabilities.localDiskDb) {
+      if (diskSyncTimerRef.current) {
+        window.clearTimeout(diskSyncTimerRef.current);
+      }
+      diskSyncTimerRef.current = window.setTimeout(() => {
+        void saveServerWorkstationDb(snapshot);
+      }, 250);
+    }
+
+    return () => {
+      if (diskSyncTimerRef.current) {
+        window.clearTimeout(diskSyncTimerRef.current);
+      }
+    };
+  }, [state, hospitalName, cloudSession, serverCapabilities.localDiskDb]);
 
   useEffect(() => {
     try {
@@ -1679,6 +1785,8 @@ export default function App() {
               onClearWorkspaceData={handleClearWorkspaceData}
               isCloudAuthenticated={Boolean(cloudSession)}
               cloudEmail={cloudSession?.email ?? null}
+              isDiskDbActive={serverCapabilities.localDiskDb}
+              diskDbPath={diskDbPath}
               onSelectAsset={(id) => openAssetModal(id, 'overview')}
               onRestoreBackup={handleRequestRestoreBackup}
               onBulkImportAssets={handleBulkImportAssets}
@@ -1752,6 +1860,8 @@ export default function App() {
         isInstallable={pwa.isInstallable}
         isInstalled={pwa.isInstalled}
         assetsCount={state.assets.length}
+        hasDesktopPackageEndpoint={serverCapabilities.desktopPackage}
+        isDiskDbActive={serverCapabilities.localDiskDb}
         onClose={() => setDownloadModalOpen(false)}
         onInstallApp={async () => {
           const accepted = await pwa.install();
@@ -1760,7 +1870,7 @@ export default function App() {
           }
           return accepted;
         }}
-        onDownloadOfflineBackup={() => {
+        onDownloadOfflineBackup={async () => {
           const payload = buildDatabaseBackupPayload({
             collections: {
               assets: state.assets,
@@ -1777,8 +1887,24 @@ export default function App() {
             hospitalName,
             exportedBy: currentUser.name,
           });
-          const fileName = exportDatabaseBackupJson(payload);
-          notify('success', 'Offline Backup Downloaded', fileName);
+          const result = await saveBackupFileToWorkstation(payload);
+          if (result.status === 'saved') {
+            notify(
+              'success',
+              result.method === 'filesystem' ? 'Database Saved to Disk' : 'Offline Backup Downloaded',
+              result.fileName,
+            );
+          }
+        }}
+        onDesktopPackageDownloaded={(fileName) => {
+          notify(
+            'success',
+            'Standalone Desktop Package Downloaded',
+            `Extract ${fileName} and run Start-BioTrack.bat or Start-BioTrack.command.`,
+          );
+        }}
+        onDesktopPackageError={(msg) => {
+          notify('info', 'Desktop Package Unavailable Here', msg);
         }}
       />
 

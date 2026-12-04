@@ -2,14 +2,81 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {build, defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {
+  createStandaloneDesktopPackageZip,
+  STANDALONE_PACKAGE_FILENAME,
+} from './server/standalonePackage.ts';
+
+let pendingDistBuild: Promise<void> | null = null;
+
+async function ensureDistReady(distDir: string): Promise<void> {
+  if (fs.existsSync(path.join(distDir, 'index.html'))) {
+    return;
+  }
+  if (!pendingDistBuild) {
+    pendingDistBuild = build({logLevel: 'silent'}).then(() => undefined).finally(() => {
+      pendingDistBuild = null;
+    });
+  }
+  await pendingDistBuild;
+}
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'biotrack-standalone-dev-api',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use('/api/health', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(
+              JSON.stringify({
+                status: 'ok',
+                app: 'BioTrack',
+                version: '1.0.0',
+                mode: 'development',
+                capabilities: {
+                  localDiskDb: false,
+                  desktopPackage: true,
+                },
+                timestamp: new Date().toISOString(),
+              }),
+            );
+          });
+
+          server.middlewares.use('/api/download/desktop-package', async (_req, res) => {
+            try {
+              const distDir = path.resolve(import.meta.dirname, 'dist');
+              await ensureDistReady(distDir);
+              const zipBytes = createStandaloneDesktopPackageZip(distDir);
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/zip');
+              res.setHeader(
+                'Content-Disposition',
+                `attachment; filename="${STANDALONE_PACKAGE_FILENAME}"`,
+              );
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+              res.setHeader('Content-Length', String(zipBytes.byteLength));
+              res.end(Buffer.from(zipBytes));
+            } catch (err) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(
+                JSON.stringify({
+                  error: err instanceof Error ? err.message : 'Unable to build desktop bundle.',
+                }),
+              );
+            }
+          });
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -30,6 +97,7 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          categories: ['medical', 'productivity', 'utilities'],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -53,6 +121,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {

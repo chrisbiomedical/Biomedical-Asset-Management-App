@@ -35,7 +35,8 @@ import {
   parseAssetsCsvImport,
   parseDatabaseBackupPayload,
 } from '../utils/biotrackLogic';
-import { downloadAssetCsvTemplate, exportDatabaseBackupJson } from '../utils/exporters';
+import { saveBackupFileToWorkstation } from '../services/localDatabase';
+import { downloadAssetCsvTemplate } from '../utils/exporters';
 
 interface AuditBackupViewProps {
   assets: Asset[];
@@ -54,6 +55,8 @@ interface AuditBackupViewProps {
   onClearWorkspaceData?: () => void;
   isCloudAuthenticated: boolean;
   cloudEmail?: string | null;
+  isDiskDbActive?: boolean;
+  diskDbPath?: string | null;
   onSelectAsset: (assetId: string) => void;
   onRestoreBackup: (backup: BioTrackDatabaseBackup) => void;
   onBulkImportAssets: (importedAssets: Asset[]) => void;
@@ -95,6 +98,8 @@ export function AuditBackupView({
   onClearWorkspaceData,
   isCloudAuthenticated,
   cloudEmail,
+  isDiskDbActive = false,
+  diskDbPath = null,
   onSelectAsset,
   onRestoreBackup,
   onBulkImportAssets,
@@ -170,15 +175,21 @@ export function AuditBackupView({
     [activityLogs, logQuery, actionFilter],
   );
 
-  const handleExportJsonBackup = () => {
+  const handleExportJsonBackup = async () => {
     const payload = buildDatabaseBackupPayload({
       collections: collectionsSnapshot,
       hospitalName,
       storageMode: isCloudAuthenticated ? 'Cloud Firestore' : 'Local Workstation Database',
       exportedBy: `${currentUser.name} (${currentUser.role})`,
     });
-    const fileName = exportDatabaseBackupJson(payload);
-    onNotify('success', 'Full JSON Backup Exported', `${fileName} (${totalRecords} total records)`);
+    const result = await saveBackupFileToWorkstation(payload);
+    if (result.status === 'saved') {
+      onNotify(
+        'success',
+        result.method === 'filesystem' ? 'Saved Database File to Disk' : 'Full JSON Backup Exported',
+        `${result.fileName} (${totalRecords} total records)`,
+      );
+    }
   };
 
   const handleJsonFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -245,13 +256,24 @@ export function AuditBackupView({
                 {isCloudAuthenticated ? (
                   <>
                     Synchronized live with <strong className="text-slate-900">Cloud Firestore</strong>{' '}
-                    ({cloudEmail ?? currentUser.email}) — organization{' '}
+                    ({cloudEmail ?? currentUser.email}) with IndexedDB offline cache — organization{' '}
                     <span className="font-mono text-teal-800">biotrack-main</span>.
+                  </>
+                ) : isDiskDbActive ? (
+                  <>
+                    Saving directly to <strong className="text-slate-900">Standalone Disk Database</strong>{' '}
+                    {diskDbPath ? (
+                      <span className="font-mono text-teal-800">{diskDbPath}</span>
+                    ) : (
+                      'on this computer'
+                    )}
+                    . Offline Service Worker &amp; IndexedDB mirror active.
                   </>
                 ) : (
                   <>
-                    Operating on <strong className="text-slate-900">Local Workstation Storage</strong>.
-                    Sign in with Google from the sidebar to sync all collections with Cloud Firestore.
+                    Operating offline-ready on{' '}
+                    <strong className="text-slate-900">IndexedDB Workstation Database</strong>. Sign in
+                    with Google from the sidebar to sync with Cloud Firestore.
                   </>
                 )}
               </p>

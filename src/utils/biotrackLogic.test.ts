@@ -49,6 +49,11 @@ import {
   sortAssets,
 } from './biotrackLogic';
 import { buildAllDataPdfDocument } from './exporters';
+import { buildZipArchive, computeCrc32 } from './zipBuilder';
+import {
+  isValidWorkstationSnapshot,
+  normalizeWorkstationSnapshot,
+} from '../services/localDatabase';
 import type {
   Asset,
   BioTrackUser,
@@ -1878,4 +1883,94 @@ test('resolveSoftwareDownloadPlan selects native prompt, embedded preview, iOS, 
   });
   assert.equal(alreadyInstalled.mode, 'installed');
 });
+
+test('zipBuilder computes standard IEEE CRC32 and produces valid STORE ZIP archive entries', () => {
+  const vector = new TextEncoder().encode('123456789');
+  assert.equal(computeCrc32(vector), 0xcbf43926);
+
+  const archive = buildZipArchive([
+    { name: 'BioTrack-Standalone/README.txt', data: 'Hello BioTrack' },
+    { name: 'BioTrack-Standalone/start.sh', data: '#!/bin/sh\necho ok\n', executable: true },
+  ]);
+
+  // Local file header PK\x03\x04
+  assert.equal(archive[0], 0x50);
+  assert.equal(archive[1], 0x4b);
+  assert.equal(archive[2], 0x03);
+  assert.equal(archive[3], 0x04);
+
+  // End of Central Directory PK\x05\x06 at last 22 bytes with 2 entries
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  const eocdOffset = archive.length - 22;
+  assert.equal(view.getUint32(eocdOffset, true), 0x06054b50);
+  assert.equal(view.getUint16(eocdOffset + 8, true), 2);
+  assert.equal(view.getUint16(eocdOffset + 10, true), 2);
+
+  // Verify central directory filenames and Unix permission bits
+  let cursor = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder();
+  const parsed: Array<{ name: string; mode: number }> = [];
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal(view.getUint32(cursor, true), 0x02014b50);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extAttrs = view.getUint32(cursor + 38, true);
+    const name = decoder.decode(archive.subarray(cursor + 46, cursor + 46 + nameLen));
+    parsed.push({ name, mode: (extAttrs >>> 16) & 0xffff });
+    cursor += 46 + nameLen;
+  }
+
+  assert.equal(parsed[0].name, 'BioTrack-Standalone/README.txt');
+  assert.equal(parsed[0].mode, 0o100644);
+  assert.equal(parsed[1].name, 'BioTrack-Standalone/start.sh');
+  assert.equal(parsed[1].mode, 0o100755);
+});
+
+test('localDatabase validates and normalizes workstation snapshots cleanly', () => {
+  assert.equal(isValidWorkstationSnapshot(null), false);
+  assert.equal(isValidWorkstationSnapshot({ assets: [] }), false);
+  assert.equal(
+    isValidWorkstationSnapshot({
+      assets: [],
+      pms: [],
+      breakdowns: [],
+      calibrations: [],
+      contracts: [],
+      users: [],
+    }),
+    false,
+  );
+
+  const rawValid = {
+    assets: sampleAssets,
+    pms: [],
+    breakdowns: [],
+    calibrations: [],
+    contracts: [],
+    partOrders: undefined as unknown as PartOrder[],
+    manufacturerCalls: undefined as unknown as [],
+    users: [
+      {
+        id: 'u-admin',
+        name: 'Biomedical Administrator',
+        email: 'admin@hospital.local',
+        role: 'Administrator' as const,
+        department: 'Biomedical Engineering',
+        specialty: 'Clinical Engineering Lead',
+        active: true,
+      },
+    ],
+    activityLogs: undefined as unknown as [],
+    currentUserId: '',
+    hospitalName: '  St. Jude Regional  ',
+  };
+
+  assert.equal(isValidWorkstationSnapshot(rawValid), true);
+  const normalized = normalizeWorkstationSnapshot(rawValid);
+  assert.equal(normalized.currentUserId, 'u-admin');
+  assert.equal(normalized.hospitalName, 'St. Jude Regional');
+  assert.deepEqual(normalized.partOrders, []);
+  assert.deepEqual(normalized.manufacturerCalls, []);
+  assert.deepEqual(normalized.activityLogs, []);
+});
+
 

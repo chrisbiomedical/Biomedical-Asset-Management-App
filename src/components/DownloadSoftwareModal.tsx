@@ -5,7 +5,9 @@ import {
   Database,
   Download,
   ExternalLink,
+  HardDrive,
   Laptop,
+  PackageCheck,
   Share,
   Smartphone,
   X,
@@ -18,9 +20,13 @@ interface DownloadSoftwareModalProps {
   isInstallable: boolean;
   isInstalled: boolean;
   assetsCount: number;
+  hasDesktopPackageEndpoint?: boolean;
+  isDiskDbActive?: boolean;
   onClose: () => void;
   onInstallApp: () => Promise<boolean>;
-  onDownloadOfflineBackup: () => void;
+  onDownloadOfflineBackup: () => void | Promise<void>;
+  onDesktopPackageDownloaded?: (fileName: string) => void;
+  onDesktopPackageError?: (message: string) => void;
 }
 
 export function DownloadSoftwareModal({
@@ -29,15 +35,22 @@ export function DownloadSoftwareModal({
   isInstallable,
   isInstalled,
   assetsCount,
+  hasDesktopPackageEndpoint = true,
+  isDiskDbActive = false,
   onClose,
   onInstallApp,
   onDownloadOfflineBackup,
+  onDesktopPackageDownloaded,
+  onDesktopPackageError,
 }: DownloadSoftwareModalProps) {
   const [installing, setInstalling] = useState(false);
+  const [downloadingPackage, setDownloadingPackage] = useState(false);
+  const [packageError, setPackageError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setPackageError(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -63,6 +76,38 @@ export function DownloadSoftwareModal({
     }
   };
 
+  const handleDownloadDesktopPackage = async () => {
+    setDownloadingPackage(true);
+    setPackageError(null);
+    try {
+      const res = await fetch('/api/download/desktop-package', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!res.ok || !contentType.includes('application/zip')) {
+        throw new Error(
+          'Portable desktop package download is unavailable in static-only preview. Use Open Standalone Window or Install App instead.',
+        );
+      }
+      const blob = await res.blob();
+      const fileName = 'BioTrack-Desktop-Standalone.zip';
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      onDesktopPackageDownloaded?.(fileName);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to package standalone desktop software.';
+      setPackageError(msg);
+      onDesktopPackageError?.(msg);
+    } finally {
+      setDownloadingPackage(false);
+    }
+  };
+
   const handleCopyUrl = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) return;
     try {
@@ -81,8 +126,8 @@ export function DownloadSoftwareModal({
       aria-modal="true"
       aria-labelledby="download-software-title"
     >
-      <div className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+      <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-white shrink-0">
               <svg
@@ -102,7 +147,7 @@ export function DownloadSoftwareModal({
             </span>
             <div className="min-w-0">
               <h2 id="download-software-title" className="text-base font-semibold text-slate-900">
-                Download &amp; Install BioTrack
+                Download &amp; Install BioTrack Software
               </h2>
               <p className="text-xs text-slate-500 truncate">
                 Detected platform: {plan.platformLabel}
@@ -119,11 +164,58 @@ export function DownloadSoftwareModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
-          {/* Primary Native / PWA Application Install */}
+        <div className="p-6 space-y-4 overflow-y-auto">
+          {/* Option 1: Portable Standalone Desktop Package (.zip) */}
+          {isDiskDbActive ? (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 flex items-start gap-3">
+              <HardDrive className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs text-emerald-900 leading-relaxed">
+                <p className="font-semibold">Standalone Workstation Server Active</p>
+                <p className="mt-0.5 text-emerald-800">
+                  BioTrack is running directly from your local standalone executable with hard-drive database persistence enabled.
+                </p>
+              </div>
+            </div>
+          ) : hasDesktopPackageEndpoint ? (
+            <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-white shrink-0">
+                  <PackageCheck className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Offline Desktop Software Package (.zip)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
+                    Download the self-contained Windows, macOS &amp; Linux workstation package. Double-click <span className="font-mono text-slate-800">Start-BioTrack.bat</span> or <span className="font-mono text-slate-800">Start-BioTrack.command</span> to launch BioTrack in a dedicated desktop window with local hard-drive storage.
+                  </p>
+                </div>
+              </div>
+
+              {packageError && (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  {packageError}
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={downloadingPackage}
+                onClick={handleDownloadDesktopPackage}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {downloadingPackage
+                  ? 'Packaging Standalone Software...'
+                  : 'Download Standalone Package (.zip)'}
+              </button>
+            </div>
+          ) : null}
+
+          {/* Option 2: Native / PWA Application Install */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 border border-teal-200 text-teal-700 shrink-0">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white border border-slate-200 text-teal-700 shrink-0">
                 {plan.mode === 'ios-safari' ? (
                   <Smartphone className="h-4.5 w-4.5" aria-hidden="true" />
                 ) : (
@@ -132,10 +224,10 @@ export function DownloadSoftwareModal({
               </div>
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Standalone Desktop &amp; Mobile Application
+                  Direct Browser App Install (PWA)
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
-                  Install BioTrack as dedicated hospital engineering software with its own desktop shortcut, offline cache, and full-screen workspace.
+                  Install BioTrack directly through Chrome, Edge, or Safari with a desktop shortcut, offline cache, and full-screen app window.
                 </p>
               </div>
             </div>
@@ -149,9 +241,9 @@ export function DownloadSoftwareModal({
                 type="button"
                 disabled={installing}
                 onClick={handleInstallClick}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {installing ? 'Preparing Installer...' : 'Install BioTrack Software'}
               </button>
             ) : plan.mode === 'ios-safari' ? (
@@ -172,12 +264,12 @@ export function DownloadSoftwareModal({
                   <p className="font-semibold text-slate-900">
                     {plan.mode === 'embedded-preview'
                       ? 'Open Standalone Window to Install'
-                      : 'Install via Browser Menu'}
+                      : 'Install via Browser Address Bar'}
                   </p>
                   <p className="text-slate-600 leading-relaxed">
                     {plan.mode === 'embedded-preview'
-                      ? 'Browser security disables 1-click app installation inside embedded frames. Open BioTrack directly in a new tab, then click the Install icon in the address bar.'
-                      : 'Click the Install Software icon in your browser address bar, or open the Browser Menu (⋮) and select Save and share / Apps → Install BioTrack.'}
+                      ? 'Browser security disables 1-click PWA install inside embedded frames. Open BioTrack in a dedicated window, then click the Install icon in the address bar.'
+                      : 'Click the Install icon in your browser address bar, or open the Browser Menu and choose Apps -> Install BioTrack.'}
                   </p>
                 </div>
 
@@ -186,9 +278,9 @@ export function DownloadSoftwareModal({
                     href={directAppUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                   >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ExternalLink className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
                     Open Standalone Window
                   </a>
                   <button
@@ -213,15 +305,15 @@ export function DownloadSoftwareModal({
             )}
           </div>
 
-          {/* Portable Local Data Snapshot Download */}
+          {/* Option 3: Portable Local Data Snapshot Download */}
           <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <Database className="h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
-                Portable Offline Database Backup
+                Save Workstation Database (.json)
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
-                Download all <span className="font-mono font-medium text-slate-700 tabular-nums">{assetsCount}</span> equipment records, PMs, breakdowns, calibrations, and contracts as a local JSON archive.
+                Save all <span className="font-mono font-medium text-slate-700 tabular-nums">{assetsCount}</span> equipment records, PMs, breakdowns, calibrations, and contracts to disk.
               </p>
             </div>
             <button
@@ -230,13 +322,13 @@ export function DownloadSoftwareModal({
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-              Download Backup (.json)
+              Save Backup (.json)
             </button>
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-6 py-3 border-t border-slate-200 bg-slate-50 text-xs text-slate-500">
-          <span>Offline Service Worker &amp; Workbox Precaching Ready</span>
+        <div className="flex items-center justify-between px-6 py-3 border-t border-slate-200 bg-slate-50 text-xs text-slate-500 shrink-0">
+          <span>Offline Service Worker &amp; IndexedDB Ready</span>
           <button
             type="button"
             onClick={onClose}
